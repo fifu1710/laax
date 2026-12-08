@@ -1,12 +1,11 @@
 <!doctype html>
 <!--
-  LAAX Briefing, standalone edition: one file, no server, no scraping.
-  Open it by double-click or send it to friends; it works from file://.
-
-  Data sources (all allow calls from any web page):
-    - Weather and snow forecast: Open-Meteo.com API (free for non-commercial use, CC BY 4.0, attribution required)
-    - Webcams: Roundshot (laax.roundshot.com), images are loaded directly from Roundshot
-    - Snow report, avalanche bulletin, lifts, slopes: xplores.ch public API (the one behind laax.com), called from the browser
+  LAAX Briefing: one file, no server. Open it from any static host (GitHub Pages) or by double-click.
+  Data (all fetched by the browser; the services allow calls from any web page):
+    - Forecast and snow: Open-Meteo.com (MeteoSwiss ICON-CH2), free for non-commercial use, CC BY 4.0
+    - Snow report, avalanche bulletin (SLF), lifts, slopes: xplores.ch public API, the one behind laax.com
+    - Webcams: Roundshot (laax.roundshot.com)
+  Option: ?lang=de|en, ?demo=1 (made-up snowfall).
 -->
 <html lang="en">
 <head>
@@ -14,8 +13,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f1720">
   <title>LAAX Briefing</title>
-  <!-- Tab icon: the same ⛷ character as the logo (inline SVG, so the file stays self-contained) -->
+  <!-- Tab icon: the same ⛷ character as the logo (inline SVG, drawn with the device's own font), PNG for browsers without SVG icons and for the phone home screen -->
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230f1720'/%3E%3Ctext x='50' y='74' font-size='66' text-anchor='middle' fill='%23e6edf3'%3E%E2%9B%B7%3C/text%3E%3C/svg%3E">
+  <link rel="icon" type="image/png" sizes="180x180" href="apple-touch-icon.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <style>
     :root { color-scheme: dark; --bg:#0f1720; --card:#18232f; --line:#2a3a4a; --fg:#e6edf3; --muted:#8fa3b5; --warm:#ffb454; --cold:#6cb6ff; --snow:#bfe3ff; }
     * { box-sizing: border-box; }
@@ -25,10 +26,18 @@
     /* keep content clear of the notch and rounded corners (viewport-fit=cover) */
     body { padding-left:env(safe-area-inset-left); padding-right:env(safe-area-inset-right); padding-bottom:env(safe-area-inset-bottom); }
     header { display:flex; align-items:baseline; justify-content:space-between; gap:1rem; padding:max(1rem, env(safe-area-inset-top)) 1.5rem 1rem; border-bottom:1px solid var(--line); }
+    .phone-only { display:none; }
     h1 { margin:0; font-size:1.3rem; }
     h2 { margin:0 0 .75rem; font-size:1rem; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
     main { max-width:1200px; margin:0 auto; padding:1.5rem; display:grid; grid-template-columns:minmax(0, 1fr); gap:1.5rem; }
-    section { min-width:0; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:1rem 1.25rem; }
+    section { min-width:0; background:rgba(24,35,47,.72); border:1px solid rgba(143,163,181,.22); border-radius:10px; padding:1rem 1.25rem; backdrop-filter:blur(10px) saturate(1.2); -webkit-backdrop-filter:blur(10px) saturate(1.2); box-shadow:0 8px 30px rgba(0,0,0,.35); }
+    /* Background: the newest Crap Sogn Gion panorama, blurred and darkened. Fades in once loaded. */
+    #bg { position:fixed; inset:-40px; z-index:-2; background:var(--bg) center/cover no-repeat; filter:blur(12px) brightness(.85) saturate(1.15); opacity:0; transition:opacity 1.2s; }
+    #bg.on { opacity:1; }
+    #bg-shade { position:fixed; inset:0; z-index:-1; background:linear-gradient(180deg, rgba(15,23,32,.15), rgba(15,23,32,.5)); pointer-events:none; }
+    #demo-note { position:fixed; left:50%; bottom:1rem; transform:translateX(-50%); z-index:10; padding:.35rem .9rem; border-radius:999px; background:#ffd43b; color:#0f1720; font-weight:700; font-size:.85rem; box-shadow:0 4px 14px rgba(0,0,0,.4); }
+    #snowfall { position:fixed; inset:0; z-index:5; pointer-events:none; }
+    header { background:rgba(15,23,32,.55); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); }
     a { color:var(--cold); }
     button { background:#223244; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:.3rem .7rem; cursor:pointer; font:inherit; }
     button:hover { background:#2c4056; }
@@ -36,11 +45,26 @@
     .error { color:#ff8a80; }
 
     .days { display:grid; grid-template-columns:repeat(5, 1fr); gap:.75rem; }
-    .day { background:#111b25; border:1px solid var(--line); border-radius:8px; padding:.75rem; text-align:center; }
+    .day { background:rgba(17,27,37,.68); border:1px solid rgba(143,163,181,.2); border-radius:8px; padding:.75rem; cursor:pointer; text-align:center; }
+    .day.open { border-color:var(--cold); }
+/* New snow (higher of both elevations): from 1 cm light, from 10 cm stronger, from 20 cm strong. */
+.day.snow1 { border-color:#4a7fa8; background:#13243a; }
+.day.snow2 { border:2px solid #6cb6ff; background:#163458; }
+.day.snow3 { border:2px solid #bfe3ff; background:linear-gradient(180deg, #1d4a7a, #163458); box-shadow:0 0 14px rgba(108,182,255,.55); }
+.day.open.snow1, .day.open.snow2, .day.open.snow3 { border-color:#fff; }
+.powder { display:inline-block; margin-top:.3rem; padding:.05rem .5rem; border-radius:999px; background:#bfe3ff; color:#0f1720; font-weight:800; font-size:.8rem; }
+.snowbanner { margin:0 0 .75rem; padding:.6rem .8rem; border-radius:8px; background:#13243a; border:1px solid #4a7fa8; font-weight:600; }
+.snowbanner.s2 { background:#163458; border:2px solid #6cb6ff; }
+.snowbanner.s3 { background:linear-gradient(90deg, #1d4a7a, #163458); border:2px solid #bfe3ff; }
+.snowbanner .item { white-space:nowrap; }
     .day .name { font-weight:600; }
-    .day .date { color:var(--muted); font-size:.8rem; }
-    .day .icon { font-size:2.2rem; line-height:1.3; }
-    .day .desc { color:var(--muted); font-size:.8rem; min-height:1.2em; }
+    .day .date { color:var(--muted); font-size:.8rem; margin-bottom:.4rem; }
+    .parts { display:flex; justify-content:center; gap:.25rem; }
+    .parts figure { margin:0; }
+    .parts img { width:40px; height:40px; }
+.wicon { display:inline-block; width:40px; line-height:40px; font-size:28px; text-align:center; }
+td .wicon { width:26px; line-height:26px; font-size:18px; vertical-align:middle; }
+    .parts figcaption { font-size:.65rem; color:var(--muted); }
     .temps { font-size:1.3rem; margin:.4rem 0 .2rem; }
     .max { color:var(--warm); } .min { color:var(--cold); }
     .facts { color:var(--muted); font-size:.85rem; }
@@ -49,6 +73,31 @@
     .snowcol .elev { font-size:.7rem; color:var(--muted); }
     .snowcol .amount { font-size:1.05rem; font-weight:700; color:var(--snow); }
     .snowcol .amount.none { color:var(--muted); font-weight:400; font-size:.85rem; }
+    .hours { margin-top:1rem; overflow-x:auto; }
+    table { border-collapse:collapse; width:100%; }
+    th, td { text-align:left; padding:.25rem .6rem; border-bottom:1px solid var(--line); white-space:nowrap; }
+    td img { width:26px; height:26px; vertical-align:middle; }
+    td.snowcell { color:var(--snow); font-weight:700; }
+
+    .report { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:.75rem; }
+    .tile { background:rgba(17,27,37,.68); border:1px solid rgba(143,163,181,.2); border-radius:8px; padding:.75rem; }
+    .tile h3 { margin:0 0 .5rem; font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:600; }
+    .depthrow { display:flex; justify-content:space-between; gap:.5rem; padding:.15rem 0; }
+    .depthrow strong { color:var(--snow); }
+    .dot { display:inline-block; width:.7rem; height:.7rem; border-radius:50%; margin-right:.4rem; background:var(--muted); }
+    .dot.green { background:#4cc38a; } .dot.red { background:#ff6b6b; } .dot.orange { background:#ffa94d; } .dot.yellow { background:#ffd43b; }
+    .avl { display:inline-block; padding:.1rem .6rem; border-radius:6px; font-weight:700; color:#111; }
+    .avl.l1 { background:#8fd18f; } .avl.l2 { background:#ffe14d; } .avl.l3 { background:#ffa94d; } .avl.l4 { background:#ff6b6b; } .avl.l5 { background:#c0392b; color:#fff; }
+    .totals { margin-top:.75rem; }
+
+    .cams { display:grid; grid-template-columns:minmax(0, 1fr); gap:1rem; }
+    details.cam { background:rgba(17,27,37,.68); border:1px solid rgba(143,163,181,.2); border-radius:8px; padding:.5rem .75rem; }
+    details.cam > summary { cursor:pointer; display:flex; justify-content:space-between; align-items:baseline; gap:1rem; list-style:none; padding:.2rem 0; }
+    details.cam > summary::-webkit-details-marker { display:none; }
+    details.cam > summary::before { content:'▸'; color:var(--muted); margin-right:.5rem; transition:transform .15s; display:inline-block; }
+    details.cam[open] > summary::before { transform:rotate(90deg); }
+    details.cam > summary .name { font-weight:600; flex:1; }
+    details.cam[open] > summary { margin-bottom:.5rem; }
 
     details.collapsible > summary { cursor:pointer; list-style:none; display:flex; align-items:center; gap:.5rem; }
     details.collapsible > summary::-webkit-details-marker { display:none; }
@@ -57,69 +106,76 @@
     details.collapsible > summary h2 { margin:0; }
     details.collapsible[open] > summary { margin-bottom:.75rem; }
 
-    .cams { display:grid; grid-template-columns:minmax(0, 1fr); gap:1rem; }
-    details.cam { background:#111b25; border:1px solid var(--line); border-radius:8px; padding:.5rem .75rem; }
-    details.cam > summary { cursor:pointer; display:flex; justify-content:space-between; align-items:baseline; gap:1rem; list-style:none; padding:.2rem 0; }
-    details.cam > summary::-webkit-details-marker { display:none; }
-    details.cam > summary::before { content:'▸'; color:var(--muted); margin-right:.5rem; transition:transform .15s; display:inline-block; }
-    details.cam[open] > summary::before { transform:rotate(90deg); }
-    details.cam > summary .name { font-weight:600; flex:1; }
-    details.cam[open] > summary { margin-bottom:.5rem; }
-    .pano { overflow-x:auto; border-radius:6px; background:#000; max-width:100%; }
-    .pano img { display:block; height:256px; width:auto; max-width:none; }
-    .pano.sharp img { height:512px; }
-    .actions { display:flex; gap:.75rem; margin-top:.5rem; flex-wrap:wrap; align-items:center; }
 
-    .report, .sectors { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:.75rem; }
-    .tile { background:#111b25; border:1px solid var(--line); border-radius:8px; padding:.75rem; }
-    .tile h3 { margin:0 0 .5rem; font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:600; }
-    .depthrow { display:flex; justify-content:space-between; gap:.5rem; padding:.15rem 0; }
-    .depthrow strong { color:var(--snow); }
-    .avl { display:inline-block; padding:.1rem .6rem; border-radius:6px; font-weight:700; color:#111; }
-    .avl.l1 { background:#8fd18f; } .avl.l2 { background:#ffe14d; } .avl.l3 { background:#ffa94d; } .avl.l4 { background:#ff6b6b; } .avl.l5 { background:#c0392b; color:#fff; }
+    .sectors { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:.75rem; }
+    .sector h3 { margin:0 0 .5rem; font-size:1rem; text-transform:none; letter-spacing:0; color:var(--fg); }
     .bar { height:.45rem; background:#223244; border-radius:4px; overflow:hidden; margin:.15rem 0 .5rem; }
     .bar > span { display:block; height:100%; background:#4cc38a; }
     .sector .row { display:flex; justify-content:space-between; font-size:.9rem; }
     .sector details { margin-top:.4rem; font-size:.85rem; color:var(--muted); }
     .sector summary { cursor:pointer; }
-    ul.openlist { list-style:none; margin:.3rem 0 0; padding:0; color:var(--fg); }
-    ul.openlist li { display:flex; align-items:center; padding:.15rem 0; }
-    .lifticon { width:1.4rem; text-align:center; margin-right:.35rem; display:inline-flex; justify-content:center; }
-    .linkgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:.75rem; }
-    .linkgrid .tile { background:#111b25; border:1px solid var(--line); border-radius:8px; padding:.75rem; }
-    .linkgrid h3 { margin:0 0 .4rem; font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:600; }
-    .linkgrid ul { margin:0; padding-left:1.1rem; }
+    .sector ul { margin:.3rem 0 0; padding-left:1.1rem; color:var(--fg); }
+    .dot.blue { background:#4dabf7; } .dot.black { background:#222; outline:1px solid #888; } .dot.small { width:.55rem; height:.55rem; margin-right:.3rem; }
+.sector h4 { margin:.75rem 0 .3rem; font-size:.8rem; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+.sector h4:first-of-type { margin-top:.5rem; }
+ul.openlist { list-style:none; margin:0; padding:0; }
+ul.openlist li { display:flex; align-items:center; padding:.15rem 0; }
+.lifticon { width:1.4rem; text-align:center; margin-right:.35rem; display:inline-flex; justify-content:center; }
+ul.openlist .dot { margin-left:.35rem; margin-right:.75rem; outline:1px solid #888; }
+    .warn { color:var(--warm); }
+    .pano { overflow-x:auto; border-radius:6px; background:#000; max-width:100%; cursor:grab; user-select:none; }
+.pano.dragging { cursor:grabbing; }
+.pano img { -webkit-user-drag:none; }
+    .pano img { display:block; height:256px; width:auto; max-width:none; }
+    .pano.sharp img { height:512px; }
+    .actions { display:flex; gap:.5rem; margin-top:.5rem; flex-wrap:wrap; align-items:center; }
+
 
     /* touch screens: bigger tap targets */
     @media (pointer: coarse) {
       button { min-height:44px; padding:.5rem 1rem; }
       summary { min-height:44px; }
-      .actions a, .linkgrid a { padding:.4rem .25rem; display:inline-block; }
+      .sector summary { padding:.6rem 0; }
+      .actions a, footer a { padding:.5rem .25rem; display:inline-block; }
     }
 
     @media (max-width: 1000px) { .days { grid-template-columns:repeat(3, 1fr); } }
 
-    /* phones: one row per day instead of narrow columns */
+    /* phones */
     @media (max-width: 640px) {
+      .phone-only { display:block; }
+      .desktop-only { display:none; }
       main { padding:.75rem; gap:1rem; }
       section { padding:.75rem; }
       header { padding:max(.75rem, env(safe-area-inset-top)) .75rem .75rem; flex-wrap:wrap; }
       .pano img { height:200px; }
       .pano.sharp img { height:400px; }
 
-      .days { grid-template-columns:1fr; gap:.5rem; }
+      /* forecast: one row per day instead of narrow columns */
+      .days { grid-template-columns:minmax(0, 1fr); gap:.5rem; }
       .day { display:grid; grid-template-columns:1fr auto auto; column-gap:.75rem; align-items:center; text-align:left; padding:.6rem .75rem; }
       .day .name { grid-column:1; grid-row:1; }
-      .day .date { grid-column:1; grid-row:2; }
-      .day .desc { grid-column:1; grid-row:3; min-height:0; }
-      .day .icon { grid-column:2; grid-row:1 / span 3; font-size:2rem; }
-      .day .temps { grid-column:3; grid-row:1 / span 3; margin:0; font-size:1.2rem; }
+      .day .date { grid-column:1; grid-row:2; margin:0; }
+      .day .parts { grid-column:2; grid-row:1 / span 2; }
+      .day .parts img { width:32px; height:32px; }
+      .day .temps { grid-column:3; grid-row:1 / span 2; margin:0; font-size:1.2rem; }
       .day .snowpair, .day .facts { grid-column:1 / -1; }
       .day .snowpair { margin:.5rem 0 .25rem; }
+      .days > .detail { grid-column:1 / -1; }
+
+      /* hourly table: wind and rain move under the time */
+      th, td { padding:.25rem .3rem; }
+      td img { width:22px; height:22px; }
+      td .sub { font-size:.75rem; color:var(--muted); font-weight:400; white-space:normal; max-width:7.5rem; }
+      .phone-only.inline { display:inline; }
+      .hours { margin-top:.5rem; }
+
     }
   </style>
 </head>
 <body>
+  <div id="demo-note" hidden>Demo · Schneefall erfunden / made-up snowfall</div>
+  <div id="bg"></div><div id="bg-shade"></div>
   <header>
     <h1>⛷ <span data-i18n="title"></span></h1>
     <div><span class="meta" id="updated"></span> <button id="reload" data-i18n="reload"></button></div>
@@ -134,24 +190,9 @@
       </details>
     </section>
     <section><h2 data-i18n="liftsHeading"></h2><div id="lifts-body" class="meta"></div></section>
-    <section><h2 data-i18n="linksHeading"></h2><div id="links" class="linkgrid"></div><p class="meta" data-i18n="linksNote"></p></section>
-    <p class="meta" id="credits"></p>
   </main>
 
 <script>
-// ---------- configuration ----------
-const LAT = 46.805, LON = 9.258;           // LAAX valley station
-const ELEVATIONS = [1100, 2250];            // valley, Crap Sogn Gion (snow columns side by side)
-const CAMS = [
-  { id: 'crap-sogn-gion-plaun', title: 'Crap Sogn Gion Plaun · 2228 m', page: 'https://laax.roundshot.com/crap-sogn-gion-plaun/#/' },
-  { id: 'crap-sogn-gion-park', title: 'Crap Sogn Gion Park · 2228 m', page: 'https://laax.roundshot.com/crap-sogn-gion-park/#/' },
-  { id: 'cassons', title: 'Cassons · 2510 m', page: 'https://laax.roundshot.com/cassons/#/' },
-  { id: 'mutta-rodunda', title: 'Mutta Rodunda · 2370 m', page: 'https://laax.roundshot.com/mutta-rodunda/#/' },
-  { id: 'la-siala', title: 'La Siala · 2810 m', page: 'https://laax.roundshot.com/la-siala/#/' },
-  { id: 'rocksresort', title: 'LAAX rocksresort · 1100 m', page: 'https://laax.roundshot.com/rocksresort/#/' },
-];
-const LAAX = 'https://www.laax.com';
-
 // ---------- language: ?lang=de|en overrides, otherwise the browser's preferred languages ----------
 const SUPPORTED = ['de', 'en'];
 function detectLang() {
@@ -168,54 +209,64 @@ const locale = lang === 'de' ? 'de-CH' : 'en-GB';
 
 const I18N = {
   en: {
-    snowHeading: 'Snow · LAAX', liftsHeading: 'Lifts & slopes', snowFailed: 'Snow report unavailable: {0}', liftsFailed: 'Lift status unavailable: {0}',
+    title: 'LAAX Briefing', reload: 'Reload', updated: 'Updated {0}',
+    loading: 'Loading…', loadingForecast: 'Loading…',
+    forecastHeading: 'Forecast · LAAX', snowHeading: 'Snow · LAAX', webcamsHeading: 'Webcams',
+    am: 'am', pm: 'pm', eve: 'eve', hint: 'Click for hourly details',
+    wind: 'wind', rain: 'rain', base: 'base {0} cm', noNewSnow: 'no new snow', noSnowData: 'no snow data',
+    freezingLine: '0° line {0}–{1} m', freezingTitle: 'Height of the 0 °C line',
+    cols: ['Time', '', 'Temp', 'Rain', 'Wind'], snowCol: 'Snow {0} m',
+    model: 'Model', run: 'Run', snowSource: 'snow',
+    forecastFailed: 'Forecast failed: {0}', snowFailed: 'Snow data unavailable: {0}', reportFailed: 'Snow report unavailable: {0}',
+    stale: 'stale ({0})', modelDepth: 'model {0} cm',
     snowDepth: 'Snow depth', estimated: 'est.', estimatedTitle: 'Estimate (no measuring station)', new24h: 'New snow, 24 h', new7d: '7-day estimate {0}–{1} cm', avalanche: 'Avalanche danger',
-    avalancheLevels: ['', 'Low', 'Moderate', 'Considerable', 'High', 'Very high'], slfLink: 'SLF bulletin',
-    avalancheValid: 'Valid until {0}', avalancheTomorrow: 'Tomorrow:', avalancheAbove: 'above {0} m', avalancheBelow: 'below {0} m', avalancheAspects: 'Aspects {0}',
+    avalancheValid: 'Valid until {0}', avalancheTomorrow: 'Tomorrow: {0}', avalancheAbove: 'above {0} m', avalancheBelow: 'below {0} m', avalancheAspects: 'Aspects {0}',
     avalancheProblems: { new_snow: 'New snow', wind_slab: 'Wind slab', persistent_weak_layers: 'Persistent weak layers', wet_snow: 'Wet snow', gliding_snow: 'Gliding snow', favourable_situation: 'Favourable situation', cornices: 'Cornices', no_distinct_avalanche_problem: 'No distinct problem' },
-    reportStatus: 'Status {0}', liveSource: 'LAAX Map (live)',
-    lifts: 'Lifts', slopes: 'Slopes', snowparks: 'Snowparks', openCount: '{0} / {1} open', openKm: '{0} / {1} km open', openNow: 'open now', nothingOpen: 'nothing open',
-    closedLifts: 'closed ({0})', lastLift: 'Last lift up {0}', opensOn: 'opens {0}', inPreparation: '{0} other status',
-    liftTypes: { gondola: 'Gondola', cablecar: 'Cable car', chairlift: '{0}-seat chairlift', teleski: 'Drag lift', other: 'Lift' },
-    slopesNote: 'Slopes: open kilometres only (the source has no per-slope list).',
-    title: 'LAAX Briefing', reload: 'Reload', updated: 'Updated {0}', loading: 'Loading…',
-    forecastHeading: 'Forecast · LAAX', webcamsHeading: 'Webcams', linksHeading: 'LAAX · links',
-    linksNote: '',
-    noNewSnow: 'no new snow', base: 'base {0} cm (model)', freezingLine: '0° line {0}–{1} m', freezingTitle: 'Height of the 0 °C line',
-    forecastFailed: 'Forecast failed: {0}', webcamsFailed: 'Webcams failed: {0}', camFailed: '{0}: {1}',
-    webcamSharp: 'Sharper (HD)', webcamStandard: 'Standard', download: 'Full 360° image', live: 'Open live view',
-    linkSnow: 'Weather and snow report', linkLifts: 'LAAX Map (lifts, slopes, live)', linkAvalanche: 'SLF avalanche bulletin',
-    creditWeather: 'Weather and snow data: {0} (CC BY 4.0).', creditCams: 'Webcams: {0} / LAAX.',
+    avalancheLevels: ['', 'Low', 'Moderate', 'Considerable', 'High', 'Very high'], slfLink: 'SLF bulletin',
+    reportStatus: 'Status {0}', officialReport: 'LAAX weather and snow', totals5: 'Forecast new snow, 5 days', snowExpected: 'New snow expected',
     wmo: { 0: ['☀️', 'clear'], 1: ['🌤️', 'mostly clear'], 2: ['⛅', 'partly cloudy'], 3: ['☁️', 'overcast'], 45: ['🌫️', 'fog'], 48: ['🌫️', 'freezing fog'],
       51: ['🌦️', 'light drizzle'], 53: ['🌦️', 'drizzle'], 55: ['🌦️', 'heavy drizzle'], 56: ['🌧️', 'freezing drizzle'], 57: ['🌧️', 'freezing drizzle'],
       61: ['🌧️', 'light rain'], 63: ['🌧️', 'rain'], 65: ['🌧️', 'heavy rain'], 66: ['🌧️', 'freezing rain'], 67: ['🌧️', 'freezing rain'],
       71: ['🌨️', 'light snow'], 73: ['🌨️', 'snow'], 75: ['❄️', 'heavy snow'], 77: ['🌨️', 'snow grains'], 80: ['🌦️', 'rain showers'], 81: ['🌦️', 'rain showers'],
       82: ['🌧️', 'heavy showers'], 85: ['🌨️', 'snow showers'], 86: ['🌨️', 'heavy snow showers'], 95: ['⛈️', 'thunderstorm'], 96: ['⛈️', 'thunderstorm, hail'], 99: ['⛈️', 'thunderstorm, hail'] },
+    webcamSharp: 'Sharper (HD)', webcamStandard: 'Standard', play: '▶ Last hour', stop: '■ Stop', download: 'Download full 360°', live: 'Open live view',
+    camFailed: '{0}: {1}', webcamsFailed: 'Webcams failed: {0}',
+    liftsHeading: 'Lifts & slopes', liftsFailed: 'Lift status unavailable: {0}',
+    lifts: 'Lifts', slopes: 'Slopes', snowparks: 'Snowparks', openCount: '{0} / {1} open', openKm: '{0} / {1} km open', openNow: 'open now', nothingOpen: 'nothing open',
+    closedLifts: 'closed ({0})', lastLift: 'Last lift up {0}', opensOn: 'opens {0}', hoursTitle: 'Today {0}–{1}',
+    liftTypes: { gondola: 'Gondola', cablecar: 'Cable car', chairlift: '{0}-seat chairlift', teleski: 'Drag lift', other: 'Lift' },
+    inPreparation: '{0} other status', slopesNote: 'Slopes: open kilometres only (the source has no per-slope list).',
+    liveSource: 'LAAX Map (live)',
   },
   de: {
-    snowHeading: 'Schnee · LAAX', liftsHeading: 'Lifte & Pisten', snowFailed: 'Schneebericht nicht verfügbar: {0}', liftsFailed: 'Liftstatus nicht verfügbar: {0}',
+    title: 'LAAX Briefing', reload: 'Neu laden', updated: 'Aktualisiert {0}',
+    loading: 'Lädt…', loadingForecast: 'Lädt…',
+    forecastHeading: 'Vorhersage · LAAX', snowHeading: 'Schnee · LAAX', webcamsHeading: 'Webcams',
+    am: 'vorm.', pm: 'nachm.', eve: 'abends', hint: 'Klicken für Stundenwerte',
+    wind: 'Wind', rain: 'Regen', base: 'Basis {0} cm', noNewSnow: 'kein Neuschnee', noSnowData: 'keine Schneedaten',
+    freezingLine: 'Nullgradgrenze {0}–{1} m', freezingTitle: 'Höhe der 0-°C-Grenze',
+    cols: ['Zeit', '', 'Temp.', 'Regen', 'Wind'], snowCol: 'Schnee {0} m',
+    model: 'Modell', run: 'Lauf', snowSource: 'Schnee',
+    forecastFailed: 'Vorhersage fehlgeschlagen: {0}', snowFailed: 'Schneedaten nicht verfügbar: {0}', reportFailed: 'Schneebericht nicht verfügbar: {0}',
+    stale: 'veraltet ({0})', modelDepth: 'Modell {0} cm',
     snowDepth: 'Schneehöhe', estimated: 'gesch.', estimatedTitle: 'Schätzung (keine Messstation)', new24h: 'Neuschnee, 24 h', new7d: '7-Tage-Schätzung {0}–{1} cm', avalanche: 'Lawinengefahr',
-    avalancheLevels: ['', 'Gering', 'Mässig', 'Erheblich', 'Gross', 'Sehr gross'], slfLink: 'SLF-Bulletin',
-    avalancheValid: 'Gültig bis {0}', avalancheTomorrow: 'Morgen:', avalancheAbove: 'ab {0} m', avalancheBelow: 'bis {0} m', avalancheAspects: 'Expositionen {0}',
+    avalancheValid: 'Gültig bis {0}', avalancheTomorrow: 'Morgen: {0}', avalancheAbove: 'ab {0} m', avalancheBelow: 'bis {0} m', avalancheAspects: 'Expositionen {0}',
     avalancheProblems: { new_snow: 'Neuschnee', wind_slab: 'Triebschnee', persistent_weak_layers: 'Altschnee', wet_snow: 'Nassschnee', gliding_snow: 'Gleitschnee', favourable_situation: 'Günstige Situation', cornices: 'Wechten', no_distinct_avalanche_problem: 'Kein ausgeprägtes Problem' },
-    reportStatus: 'Stand {0}', liveSource: 'LAAX Map (live)',
-    lifts: 'Lifte', slopes: 'Pisten', snowparks: 'Snowparks', openCount: '{0} / {1} offen', openKm: '{0} / {1} km offen', openNow: 'jetzt offen', nothingOpen: 'nichts offen',
-    closedLifts: 'geschlossen ({0})', lastLift: 'Letzte Bergfahrt {0}', opensOn: 'öffnet {0}', inPreparation: '{0} anderer Status',
-    liftTypes: { gondola: 'Gondelbahn', cablecar: 'Seilbahn', chairlift: '{0}er-Sessellift', teleski: 'Schlepplift', other: 'Lift' },
-    slopesNote: 'Pisten: nur offene Kilometer (die Quelle hat keine Pistenliste).',
-    title: 'LAAX Briefing', reload: 'Neu laden', updated: 'Aktualisiert {0}', loading: 'Lädt…',
-    forecastHeading: 'Vorhersage · LAAX', webcamsHeading: 'Webcams', linksHeading: 'LAAX · Links',
-    linksNote: '',
-    noNewSnow: 'kein Neuschnee', base: 'Basis {0} cm (Modell)', freezingLine: 'Nullgradgrenze {0}–{1} m', freezingTitle: 'Höhe der 0-°C-Grenze',
-    forecastFailed: 'Vorhersage fehlgeschlagen: {0}', webcamsFailed: 'Webcams fehlgeschlagen: {0}', camFailed: '{0}: {1}',
-    webcamSharp: 'Schärfer (HD)', webcamStandard: 'Standard', download: 'Ganzes 360°-Bild', live: 'Live-Ansicht öffnen',
-    linkSnow: 'Wetter und Schneebericht', linkLifts: 'LAAX Map (Lifte, Pisten, live)', linkAvalanche: 'SLF-Lawinenbulletin',
-    creditWeather: 'Wetter- und Schneedaten: {0} (CC BY 4.0).', creditCams: 'Webcams: {0} / LAAX.',
+    avalancheLevels: ['', 'Gering', 'Mässig', 'Erheblich', 'Gross', 'Sehr gross'], slfLink: 'SLF-Bulletin',
+    reportStatus: 'Stand {0}', officialReport: 'LAAX Wetter und Schnee', totals5: 'Prognose Neuschnee, 5 Tage', snowExpected: 'Neuschnee erwartet',
     wmo: { 0: ['☀️', 'klar'], 1: ['🌤️', 'überwiegend klar'], 2: ['⛅', 'teils bewölkt'], 3: ['☁️', 'bedeckt'], 45: ['🌫️', 'Nebel'], 48: ['🌫️', 'Reifnebel'],
       51: ['🌦️', 'leichter Niesel'], 53: ['🌦️', 'Nieselregen'], 55: ['🌦️', 'starker Niesel'], 56: ['🌧️', 'gefrierender Niesel'], 57: ['🌧️', 'gefrierender Niesel'],
       61: ['🌧️', 'leichter Regen'], 63: ['🌧️', 'Regen'], 65: ['🌧️', 'starker Regen'], 66: ['🌧️', 'gefrierender Regen'], 67: ['🌧️', 'gefrierender Regen'],
       71: ['🌨️', 'leichter Schneefall'], 73: ['🌨️', 'Schneefall'], 75: ['❄️', 'starker Schneefall'], 77: ['🌨️', 'Schneegriesel'], 80: ['🌦️', 'Regenschauer'], 81: ['🌦️', 'Regenschauer'],
       82: ['🌧️', 'heftige Schauer'], 85: ['🌨️', 'Schneeschauer'], 86: ['🌨️', 'starke Schneeschauer'], 95: ['⛈️', 'Gewitter'], 96: ['⛈️', 'Gewitter, Hagel'], 99: ['⛈️', 'Gewitter, Hagel'] },
+    webcamSharp: 'Schärfer (HD)', webcamStandard: 'Standard', play: '▶ Letzte Stunde', stop: '■ Stopp', download: 'Ganzes 360°-Bild laden', live: 'Live-Ansicht öffnen',
+    camFailed: '{0}: {1}', webcamsFailed: 'Webcams fehlgeschlagen: {0}',
+    liftsHeading: 'Lifte & Pisten', liftsFailed: 'Liftstatus nicht verfügbar: {0}',
+    lifts: 'Lifte', slopes: 'Pisten', snowparks: 'Snowparks', openCount: '{0} / {1} offen', openKm: '{0} / {1} km offen', openNow: 'jetzt offen', nothingOpen: 'nichts offen',
+    closedLifts: 'geschlossen ({0})', lastLift: 'Letzte Bergfahrt {0}', opensOn: 'öffnet {0}', hoursTitle: 'Heute {0}–{1}',
+    liftTypes: { gondola: 'Gondelbahn', cablecar: 'Seilbahn', chairlift: '{0}er-Sessellift', teleski: 'Schlepplift', other: 'Lift' },
+    inPreparation: '{0} anderer Status', slopesNote: 'Pisten: nur offene Kilometer (die Quelle hat keine Pistenliste).',
+    liveSource: 'LAAX Map (live)',
   },
 };
 const dict = I18N[lang];
@@ -224,6 +275,8 @@ const t = (key, ...args) => {
   return typeof v === 'string' ? v.replace(/\{(\d)\}/g, (_, i) => args[i] ?? '') : v;
 };
 
+const compass = (code) => (code && lang === 'de' ? code.replace(/E/g, 'O') : code);
+
 // ---------- helpers ----------
 const $ = (sel) => document.querySelector(sel);
 function el(tag, props = {}, ...children) {
@@ -231,17 +284,321 @@ function el(tag, props = {}, ...children) {
   for (const c of children.flat(Infinity)) if (c != null && c !== false && c !== '') node.append(c);
   return node;
 }
-const link = (href, text) => el('a', { href, target: '_blank', rel: 'noreferrer', textContent: text });
+const fmtTemp = (v) => (v == null ? '–' : `${v}°`);
 const weekday = (iso) => new Intl.DateTimeFormat(locale, { weekday: 'long' }).format(new Date(`${iso}T12:00:00`));
 const shortDate = (iso) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long' }).format(new Date(`${iso}T12:00:00`));
-const round = (v, digits = 0) => (v == null ? null : Math.round(v * 10 ** digits) / 10 ** digits);
+// Forecast rows carry a WMO weather code (emoji + text from I18N.wmo).
+function weatherIcon(item) {
+  if (item.wmo == null) return '';
+  const [icon, text] = t('wmo')[item.wmo] ?? ['?', String(item.wmo)];
+  return el('span', { className: 'wicon', title: text, textContent: item.night && item.wmo <= 2 ? '🌙' : icon });
+}
+const fmtCm = (v) => (v == null ? '–' : `${v} cm`);
 
-async function getJson(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+// ---------- forecast ----------
+function renderHours(day, elevations) {
+  // Wind and rain have their own columns on wide screens; phones show them as a second line under the time.
+  const rows = day.rows.map((r) => {
+    const rain = r.rainMm ? `${r.rainMm} mm` : '–';
+    const wind = r.windKmh == null ? '–' : `${r.windKmh} km/h ${compass(r.windDir) ?? ''}`.trim();
+    return el('tr', {},
+      el('td', {}, r.time, el('div', { className: 'sub phone-only', textContent: `💨 ${wind} · 💧 ${rain}` })),
+      el('td', {}, weatherIcon(r)),
+      el('td', { textContent: `${fmtTemp(r.temp)}C` }),
+      ...elevations.map((_, i) => {
+        const cm = r.snowCm?.[i];
+        return el('td', { className: cm ? 'snowcell' : '', textContent: cm ? `❄ ${cm} cm` : '–' });
+      }),
+      el('td', { className: 'desktop-only', textContent: rain }),
+      el('td', { className: 'desktop-only', textContent: wind }));
+  });
+  const [time, icon, temp, rain, wind] = t('cols');
+  // Snow headers are shortened to "❄ 1500 m" on phones.
+  const snowHeads = elevations.map((e) => el('th', {}, el('span', { className: 'desktop-only', textContent: t('snowCol', e) }), el('span', { className: 'phone-only inline', textContent: `❄ ${e} m` })));
+  return el('div', { className: 'hours' }, el('table', {},
+    el('thead', {}, el('tr', {},
+      el('th', { textContent: time }), el('th', { textContent: icon }), el('th', { textContent: temp }), snowHeads,
+      el('th', { className: 'desktop-only', textContent: rain }), el('th', { className: 'desktop-only', textContent: wind }))),
+    el('tbody', {}, rows)));
 }
 
+function snowPair(day, elevations) {
+  if (!day.snow) return el('div', { className: 'facts', textContent: t('noSnowData') });
+  return el('div', { className: 'snowpair' }, elevations.map((elev, i) => {
+    const s = day.snow[i];
+    return el('div', { className: 'snowcol' },
+      el('div', { className: 'elev', textContent: `${elev} m` }),
+      s?.snowCm > 0
+        ? el('div', { className: 'amount', textContent: `❄ +${s.snowCm} cm` })
+        : el('div', { className: 'amount none', title: t('noNewSnow'), textContent: '❄ +0 cm' }),
+      s?.depthCm != null && el('div', { className: 'facts', title: t('modelDepth', s.depthCm), textContent: t('base', s.depthCm) }));
+  }));
+}
+
+// Higher of the two elevations' forecast new snow for a day (cm, 0 without data), and its highlight level.
+const maxNewSnow = (day) => Math.max(0, ...(day.snow ?? []).map((s) => s?.snowCm ?? 0));
+const snowLevel = (cm) => (cm >= 20 ? 3 : cm >= 10 ? 2 : cm >= 1 ? 1 : 0);
+function renderForecast(data) {
+  const host = $('#weather-body');
+  host.className = '';
+  host.replaceChildren();
+  const elevations = data.snow?.elevations ?? [];
+  const detail = el('div', { className: 'detail' });
+  const daysEl = el('div', { className: 'days' });
+  const cards = data.days.slice(0, 5).map((day, i) => {
+    const parts = [['morning', 'am'], ['afternoon', 'pm'], ['evening', 'eve']]
+      .map(([k, cap]) => day.parts[k] && el('figure', {}, weatherIcon(day.parts[k]), el('figcaption', { textContent: t(cap) })));
+    const level = snowLevel(maxNewSnow(day));
+    const card = el('div', { className: level ? `day snow${level}` : 'day' },
+      el('div', { className: 'name', textContent: weekday(day.date) }),
+      el('div', { className: 'date', textContent: shortDate(day.date) }),
+      level === 3 && el('div', {}, el('span', { className: 'powder', textContent: 'Powder!' })),
+      el('div', { className: 'parts' }, parts),
+      el('div', { className: 'temps' }, el('span', { className: 'max', textContent: fmtTemp(day.tempMax) }), ' / ', el('span', { className: 'min', textContent: fmtTemp(day.tempMin) })),
+      elevations.length ? snowPair(day, elevations) : null,
+      el('div', { className: 'facts', textContent: `💨 ${day.windMaxKmh ?? '–'} km/h · 💧 ${day.rainMm} mm` }),
+      day.freezing?.max != null && el('div', { className: 'facts', title: t('freezingTitle'), textContent: t('freezingLine', day.freezing.min, day.freezing.max) }));
+    card.addEventListener('click', () => {
+      const wasOpen = card.classList.contains('open');
+      cards.forEach((c) => c.classList.remove('open'));
+      detail.replaceChildren();
+      if (wasOpen) return;
+      card.classList.add('open');
+      detail.append(renderHours(day, elevations));
+      // Phones show one day per row, so the hours open directly below the tapped day.
+      if (window.matchMedia('(max-width: 640px)').matches) card.after(detail);
+      else daysEl.after(detail);
+    });
+    if (i === 0) card.title = t('hint');
+    return card;
+  });
+  if (data.snowError) host.append(el('div', { className: 'meta error', textContent: t('snowFailed', data.snowError) }));
+  const snowDays = data.days.slice(0, 5).map((d) => ({ d, cm: maxNewSnow(d) })).filter((x) => x.cm >= 1);
+  if (snowDays.length) {
+    const top = snowLevel(Math.max(...snowDays.map((x) => x.cm)));
+    const items = snowDays.map(({ d, cm }, i) => [i ? ', ' : '', el('span', { className: 'item', textContent: `${weekday(d.date)} +${cm} cm` })]);
+    host.append(el('div', { className: `snowbanner s${top}` }, `❄ ${t('snowExpected')}: `, items));
+  }
+  daysEl.append(...cards);
+  host.append(
+    daysEl,
+    detail,
+    el('p', { className: 'meta' }, `${t('model')} ${(data.model ?? '').replace(/\s*\(.*\)/, '')} ${data.run ? `· ${t('run')} ${data.run} ` : ''}· `,
+      el('a', { href: data.source, target: '_blank', rel: 'noreferrer', textContent: new URL(data.source).hostname.replace(/^www\./, '') }),
+      data.snow && [` · ${t('snowSource')}: `, el('a', { href: data.snow.source, target: '_blank', rel: 'noreferrer', textContent: 'Open-Meteo' })],
+      data.stale && el('span', { className: 'error', textContent: ` · ${t('stale', data.error)}` })));
+}
+
+// ---------- snow report + forecast totals ----------
+function renderSnow(report, forecast) {
+  const host = $('#snow-body');
+  host.className = '';
+  host.replaceChildren();
+  if (report.error && !report.depths) { host.append(el('span', { className: 'error', textContent: t('reportFailed', report.error) })); }
+  if (report.depths) {
+    const avl = report.avalanche;
+    const level = (n) => el('span', { className: `avl l${n}`, textContent: `${n} · ${t('avalancheLevels')[n] ?? ''}` });
+    const bounds = (p) => [p.lowerBound != null && t('avalancheAbove', p.lowerBound), p.upperBound != null && t('avalancheBelow', p.upperBound)].filter(Boolean).join(', ');
+    const tiles = [
+      el('div', { className: 'tile' }, el('h3', { textContent: t('snowDepth') }),
+        report.depths.map((d) => el('div', { className: 'depthrow', title: d.estimate ? t('estimatedTitle') : '' },
+          el('span', { textContent: `${d.name} · ${d.elevation} m` }),
+          el('strong', { textContent: d.estimate ? `≈ ${d.range ? d.range.join('–') : '?'} cm (${t('estimated')})` : fmtCm(d.cm) })))),
+      el('div', { className: 'tile' }, el('h3', { textContent: t('new24h') }),
+        report.depths.map((d) => el('div', { className: 'depthrow' },
+          el('span', { textContent: `${d.name} · ${d.elevation} m` }),
+          el('strong', { textContent: `+${d.new24h} cm` }),
+          d.estimate && d.newSnow7d && el('span', { className: 'meta', textContent: t('new7d', ...d.newSnow7d) })))),
+      avl ? el('div', { className: 'tile' }, el('h3', { textContent: t('avalanche') }),
+        level(avl.level),
+        avl.region && el('span', { className: 'meta', textContent: ` ${avl.region}` }),
+        avl.problems.map((p) => el('div', { className: 'facts', style: 'margin-top:.4rem' },
+          el('strong', { textContent: t('avalancheProblems')[p.type] ?? p.type }),
+          ` (${p.level}) ${bounds(p)}`,
+          p.aspects.length ? el('div', { textContent: t('avalancheAspects', p.aspects.map(compass).join(' ')) }) : null)),
+        avl.outlook && el('div', { className: 'facts', style: 'margin-top:.4rem' }, `${t('avalancheTomorrow', '')} `, level(avl.outlook.level)),
+        avl.validUntil && el('div', { className: 'facts', textContent: t('avalancheValid', new Date(avl.validUntil).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })) }),
+        el('div', { className: 'meta', style: 'margin-top:.5rem' }, el('a', { href: report.slf, target: '_blank', rel: 'noreferrer', textContent: t('slfLink') }))) : null,
+    ];
+    host.append(el('div', { className: 'report' }, tiles));
+  }
+  const elevations = forecast?.snow?.elevations;
+  if (elevations?.length) {
+    const sum = (i) => Math.round(forecast.days.slice(0, 5).reduce((s, d) => s + (d.snow?.[i]?.snowCm ?? 0), 0) * 10) / 10;
+    host.append(el('div', { className: 'totals' }, `${t('totals5')}: `,
+      elevations.map((e, i) => [i ? ' · ' : '', el('strong', { textContent: `${e} m: +${sum(i)} cm` })])));
+  }
+  host.append(el('p', { className: 'meta' },
+    report.updated && `${t('reportStatus', new Date(report.updated).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }))} · `,
+    report.source && el('a', { href: report.source[lang], target: '_blank', rel: 'noreferrer', textContent: t('officialReport') }),
+    report.stale && el('span', { className: 'error', textContent: ` · ${t('stale', report.error)}` })));
+}
+
+// ---------- webcams ----------
+// Page background from the Crap Sogn Gion panorama (quarter size is enough once blurred).
+const DEMO = new URLSearchParams(location.search).has('demo'); // ?demo=1: made-up snowfall
+if (DEMO) addEventListener('DOMContentLoaded', () => { $('#demo-note').hidden = false; });
+function setBackground(cams) {
+  const cam = cams.find((x) => x.id === 'crap-sogn-gion-plaun' && !x.error);
+  if (!cam?.quarter) return;
+  const img = new Image();
+  img.onload = () => { const bg = $('#bg'); bg.style.backgroundImage = `url("${cam.quarter}")`; bg.classList.add('on'); };
+  img.src = cam.quarter;
+}
+// Demo page (/demo): made-up new snow per day [1100 m, 2250 m] shows every highlight level and the falling snow.
+const DEMO_SNOW = [[0, 2], [3, 6], [8, 14], [18, 32], [1, 4]];
+function demoForecast(data) {
+  data.days.slice(0, 5).forEach((d, i) => {
+    if (!d.snow) return;
+    DEMO_SNOW[i].forEach((cm, k) => { if (d.snow[k]) d.snow[k].snowCm = cm; });
+    const snowy = d.rows.filter((r) => r.startHour >= 9 && r.startHour < 15);
+    snowy.forEach((r) => { r.snowCm = DEMO_SNOW[i].map((cm) => Math.round((cm / Math.max(1, snowy.length)) * 10) / 10); });
+  });
+  return data;
+}
+// Falling snowflakes when the forecast has snowfall within the next 24 h.
+function snowWithin24h(data) {
+  const now = Date.now();
+  return data.days.some((d) => d.rows.some((r) => {
+    const start = new Date(`${d.date}T${String(r.startHour).padStart(2, '0')}:00:00`).getTime();
+    return start - now < 24 * 3600e3 && start + 3600e3 > now && (r.snowCm ?? []).some((cm) => cm > 0);
+  }));
+}
+let snowStop = null;
+function setSnowfall(on) {
+  if (!on || snowStop || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const canvas = el('canvas', { id: 'snowfall' });
+  document.body.append(canvas);
+  const ctx = canvas.getContext('2d');
+  let w, h, raf;
+  const resize = () => { w = canvas.width = innerWidth; h = canvas.height = innerHeight; };
+  resize();
+  addEventListener('resize', resize);
+  const count = Math.min(140, Math.round((w * h) / 12000));
+  const flakes = Array.from({ length: count }, () => ({ x: Math.random() * w, y: Math.random() * h, r: 0.8 + Math.random() * 2.4, s: 0.3 + Math.random() * 1.1, p: Math.random() * 6.28 }));
+  // Some flakes stay on the top edge of sections and cards: one height bin per 4 px, kept per element.
+  const BIN = 4, MAX = 12;
+  const piles = new WeakMap();
+  let targets = [], lastScan = 0;
+  const scan = () => {
+    targets = [...document.querySelectorAll('section, .day, .tile, details.cam')].map((node) => {
+      const r = node.getBoundingClientRect();
+      if (!piles.has(node)) piles.set(node, new Float32Array(Math.ceil(r.width / BIN) + 1));
+      return { node, r, bins: piles.get(node) };
+    }).filter((t) => t.r.width > 0 && t.r.bottom > 0 && t.r.top < h);
+    lastScan = performance.now();
+  };
+  addEventListener('scroll', () => { lastScan = 0; }, { passive: true });
+  const land = (f) => {
+    for (const t of targets) {
+      if (f.x < t.r.left + 6 || f.x > t.r.right - 6) continue;
+      const i = Math.floor((f.x - t.r.left) / BIN);
+      const top = t.r.top - (t.bins[i] ?? 0);
+      if (f.y >= top && f.y - f.s < top + 1) {
+        if (Math.random() > 0.6) return false; // most flakes fall past
+        for (let k = -3; k <= 3; k++) if (t.bins[i + k] != null) t.bins[i + k] = Math.min(MAX, t.bins[i + k] + (1.6 - Math.abs(k) * 0.4) * f.r);
+        return true;
+      }
+    }
+    return false;
+  };
+  const drawPiles = () => {
+    ctx.fillStyle = 'rgba(245,250,255,.92)';
+    for (const t of targets) {
+      ctx.beginPath();
+      ctx.moveTo(t.r.left + 6, t.r.top + 1);
+      t.bins.forEach((v, i) => ctx.lineTo(Math.min(t.r.right - 6, t.r.left + i * BIN), t.r.top + 1 - v));
+      ctx.lineTo(t.r.right - 6, t.r.top + 1);
+      ctx.closePath();
+      ctx.fill();
+    }
+  };
+  const tick = (now = 0) => {
+    if (now - lastScan > 1000) scan();
+    ctx.clearRect(0, 0, w, h);
+    drawPiles();
+    ctx.fillStyle = 'rgba(255,255,255,.8)';
+    for (const f of flakes) {
+      f.y += f.s; f.p += 0.01; f.x += Math.sin(f.p) * 0.4;
+      if (f.y > h + 5 || land(f)) { f.y = -5; f.x = Math.random() * w; }
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.28); ctx.fill();
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  tick();
+  snowStop = () => { cancelAnimationFrame(raf); canvas.remove(); snowStop = null; };
+}
+function renderCams(cams) {
+  setBackground(cams);
+  const host = $('#cams');
+  host.className = 'cams';
+  host.replaceChildren(...cams.map((cam) => {
+    if (cam.error) return el('div', { className: 'error', textContent: t('camFailed', cam.title, cam.error) });
+    const img = el('img', { src: cam.quarter, alt: cam.title, loading: 'lazy', draggable: false });
+    const pano = el('div', { className: 'pano' }, img);
+    enableDragScroll(pano);
+    img.addEventListener('load', () => { pano.scrollLeft = (pano.scrollWidth - pano.clientWidth) / 2; }, { once: true });
+    const sharp = el('button', { textContent: t('webcamSharp') });
+    sharp.addEventListener('click', () => {
+      const on = pano.classList.toggle('sharp');
+      const centre = (pano.scrollLeft + pano.clientWidth / 2) / pano.scrollWidth;
+      img.src = anim ? frames[anim.i][size()] : (on ? cam.half : cam.quarter);
+      img.addEventListener('load', () => { pano.scrollLeft = centre * pano.scrollWidth - pano.clientWidth / 2; }, { once: true });
+      sharp.textContent = on ? t('webcamStandard') : t('webcamSharp');
+    });
+    const fmt = (iso) => new Date(iso).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
+    const meta = el('span', { className: 'meta', textContent: fmt(cam.taken) });
+    // Animation of the last hour: cycles img.src through the history frames (preloaded), then stops on the newest.
+    const frames = cam.history ?? [];
+    const size = () => (pano.classList.contains('sharp') ? 'half' : 'quarter');
+    let anim = null;
+    const play = el('button', { textContent: t('play'), hidden: frames.length < 2 });
+    const stopAnim = () => {
+      if (!anim) return;
+      clearInterval(anim.timer);
+      anim = null;
+      img.src = pano.classList.contains('sharp') ? cam.half : cam.quarter;
+      meta.textContent = fmt(cam.taken);
+      play.textContent = t('play');
+    };
+    play.addEventListener('click', () => {
+      if (anim) return stopAnim();
+      frames.forEach((f) => { new Image().src = f[size()]; });
+      anim = { i: 0, loops: 0 };
+      const show = () => { img.src = frames[anim.i][size()]; meta.textContent = fmt(frames[anim.i].taken); };
+      show();
+      anim.timer = setInterval(() => {
+        anim.i = (anim.i + 1) % frames.length;
+        if (anim.i === 0 && ++anim.loops >= 3) return stopAnim();
+        show();
+      }, 700);
+      play.textContent = t('stop');
+    });
+    const box = el('details', { className: 'cam' },
+      el('summary', {}, el('span', { className: 'name', textContent: cam.title }), meta),
+      pano,
+      el('div', { className: 'actions' }, play, sharp,
+        el('a', { href: cam.full, target: '_blank', rel: 'noreferrer', textContent: t('download') }),
+        el('a', { href: cam.page, target: '_blank', rel: 'noreferrer', textContent: t('live') })));
+    persistOpen(box, `briefing.cam.${cam.id}`);
+    return box;
+  }));
+}
+
+// Mouse drag scrolls the panorama sideways (touch and trackpads scroll natively).
+function enableDragScroll(pano) {
+  let start = null;
+  pano.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    start = { x: e.clientX, left: pano.scrollLeft };
+    pano.setPointerCapture(e.pointerId);
+    pano.classList.add('dragging');
+  });
+  pano.addEventListener('pointermove', (e) => { if (start) pano.scrollLeft = start.left - (e.clientX - start.x); });
+  const end = () => { start = null; pano.classList.remove('dragging'); };
+  pano.addEventListener('pointerup', end);
+  pano.addEventListener('pointercancel', end);
+}
 // Open/closed state of a <details> element survives reloads (default: open).
 function persistOpen(details, key) {
   let stored = null;
@@ -252,242 +609,611 @@ function persistOpen(details, key) {
   });
 }
 
-// ---------- forecast (Open-Meteo) ----------
-function forecastUrl(elevation, withDaily) {
-  const p = new URLSearchParams({
-    latitude: LAT, longitude: LON, elevation, timezone: 'Europe/Zurich', forecast_days: 5,
-    hourly: 'snow_depth,freezing_level_height',
-    daily: withDaily
-      ? 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max'
-      : 'snowfall_sum',
-  });
-  return `https://api.open-meteo.com/v1/forecast?${p}`;
-}
-
-/** Snow depth at the end of a day (cm) and the 0 °C line range, from the hourly arrays. */
-function dayHourly(h, date) {
-  const idx = h.time.map((x, i) => (x.startsWith(date) ? i : -1)).filter((i) => i >= 0);
-  const depths = idx.map((i) => h.snow_depth[i]).filter((v) => v != null);
-  const frz = idx.map((i) => h.freezing_level_height[i]).filter((v) => v != null);
-  return {
-    depthCm: depths.length ? round(depths.at(-1) * 100) : null,
-    freezingMin: frz.length ? round(Math.min(...frz), -1) : null,
-    freezingMax: frz.length ? round(Math.max(...frz), -1) : null,
-  };
-}
-
-function renderForecast(results) {
-  const host = $('#weather-body');
-  host.className = '';
-  const [village, ...upper] = results;
-  const days = village.daily.time.map((date, i) => {
-    const code = village.daily.weather_code[i];
-    const [icon, desc] = t('wmo')[code] ?? ['❔', ''];
-    const snow = results.map((r) => ({ snowCm: round(r.daily.snowfall_sum[i], 1), depthCm: dayHourly(r.hourly, date).depthCm }));
-    return el('div', { className: 'day' },
-      el('div', { className: 'name', textContent: weekday(date) }),
-      el('div', { className: 'date', textContent: shortDate(date) }),
-      el('div', { className: 'icon', textContent: icon }),
-      el('div', { className: 'desc', textContent: desc }),
-      el('div', { className: 'temps' },
-        el('span', { className: 'max', textContent: `${round(village.daily.temperature_2m_max[i])}°` }), ' / ',
-        el('span', { className: 'min', textContent: `${round(village.daily.temperature_2m_min[i])}°` })),
-      el('div', { className: 'snowpair' }, ELEVATIONS.map((elev, k) => el('div', { className: 'snowcol' },
-        el('div', { className: 'elev', textContent: `${elev} m` }),
-        snow[k].snowCm > 0
-          ? el('div', { className: 'amount', textContent: `❄ +${snow[k].snowCm} cm` })
-          : el('div', { className: 'amount none', title: t('noNewSnow'), textContent: '❄ +0 cm' }),
-        snow[k].depthCm != null && el('div', { className: 'facts', textContent: t('base', snow[k].depthCm) })))),
-      el('div', { className: 'facts', textContent: `💨 ${round(village.daily.wind_speed_10m_max[i])} km/h · 💧 ${round(village.daily.precipitation_sum[i], 1)} mm` }),
-      (() => {
-        const f = dayHourly(village.hourly, date);
-        return f.freezingMax != null && el('div', { className: 'facts', title: t('freezingTitle'), textContent: t('freezingLine', f.freezingMin, f.freezingMax) });
-      })());
-  });
-  host.replaceChildren(el('div', { className: 'days' }, days));
-}
-
-// ---------- webcams (Roundshot) ----------
-function latestImage(structure) {
-  const done = (structure.images ?? []).filter((i) => i.status === 'finished' && i.structure);
-  done.sort((a, b) => b.datetime - a.datetime);
-  const s = done[0]?.structure;
-  if (!s) return null;
-  return { taken: new Date(done[0].datetime * 1000), quarter: s.quarter?.url_full, half: s.half?.url_full, full: (s.full3 ?? s.full2 ?? s.full)?.url_full };
-}
-
-function renderCams(cams) {
-  const host = $('#cams');
-  host.className = 'cams';
-  host.replaceChildren(...cams.map((cam) => {
-    if (cam.error) return el('div', { className: 'error', textContent: t('camFailed', cam.title, cam.error) });
-    const img = el('img', { src: cam.quarter, alt: cam.title, loading: 'lazy' });
-    const pano = el('div', { className: 'pano' }, img);
-    img.addEventListener('load', () => { pano.scrollLeft = (pano.scrollWidth - pano.clientWidth) / 2; }, { once: true });
-    const sharp = el('button', { textContent: t('webcamSharp') });
-    sharp.addEventListener('click', () => {
-      const on = pano.classList.toggle('sharp');
-      const centre = (pano.scrollLeft + pano.clientWidth / 2) / pano.scrollWidth;
-      img.src = on ? cam.half : cam.quarter;
-      img.addEventListener('load', () => { pano.scrollLeft = centre * pano.scrollWidth - pano.clientWidth / 2; }, { once: true });
-      sharp.textContent = on ? t('webcamStandard') : t('webcamSharp');
-    });
-    const taken = cam.taken.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
-    const box = el('details', { className: 'cam' },
-      el('summary', {}, el('span', { className: 'name', textContent: cam.title }), el('span', { className: 'meta', textContent: taken })),
-      pano,
-      el('div', { className: 'actions' }, sharp, link(cam.full, t('download')), link(cam.page, t('live'))));
-    persistOpen(box, `briefing.cam.${cam.id}`);
-    return box;
-  }));
-}
-
-async function loadCam(cam) {
-  try {
-    const structure = await getJson(`${cam.page.split('#')[0]}structure.json`);
-    const latest = latestImage(structure);
-    if (!latest) throw new Error('no image');
-    return { ...cam, ...latest };
-  } catch (e) {
-    return { ...cam, error: e.message };
-  }
-}
-
-// ---------- live LAAX data (xplores.ch, the API behind laax.com; allows calls from any web page) ----------
-const XPLORES = 'https://www.xplores.ch/api/public/resorts/laax';
-const compass = (code) => (lang === 'de' ? code.replace(/E/g, 'O') : code);
-const fmtStamp = (iso) => new Date(iso).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
-
-function renderSnow(weather) {
-  const host = $('#snow-body');
-  host.className = '';
-  const w = weather.weather ?? {};
-  const depths = (w.stations ?? [])
-    .filter((s) => s.snow && (s.snow.height != null || s.snow.range))
-    .map((s) => ({
-      name: s.snow.place?.label ?? s.label,
-      elevation: s.snow.place?.elevationMeters ?? s.elevationMeters ?? 0,
-      estimate: s.snow.kind !== 'measured',
-      cm: s.snow.height,
-      range: s.snow.range ? [s.snow.range.from, s.snow.range.to] : null,
-      new24h: s.snow.new24h ?? 0,
-      new7d: s.snow.newSnow7d ? [s.snow.newSnow7d.from, s.snow.newSnow7d.to] : null,
-    }))
-    .sort((a, b) => b.elevation - a.elevation);
-  if (!depths.length) throw new Error('no snow stations');
-  const level = (n) => el('span', { className: `avl l${n}`, textContent: `${n} · ${t('avalancheLevels')[n] ?? ''}` });
-  const bounds = (p) => [p.lowerBound != null && t('avalancheAbove', Number(p.lowerBound)), p.upperBound != null && t('avalancheBelow', Number(p.upperBound))].filter(Boolean).join(', ');
-  const label = (d) => `${d.name} · ${d.elevation} m`;
-  const tiles = [
-    el('div', { className: 'tile' }, el('h3', { textContent: t('snowDepth') }),
-      depths.map((d) => el('div', { className: 'depthrow', title: d.estimate ? t('estimatedTitle') : '' },
-        el('span', { textContent: label(d) }),
-        el('strong', { textContent: d.estimate ? `≈ ${d.range ? d.range.join('–') : '?'} cm (${t('estimated')})` : `${d.cm} cm` })))),
-    el('div', { className: 'tile' }, el('h3', { textContent: t('new24h') }),
-      depths.map((d) => el('div', { className: 'depthrow' },
-        el('span', { textContent: label(d) }),
-        el('strong', { textContent: `+${d.new24h} cm` }),
-        d.estimate && d.new7d && el('span', { className: 'meta', textContent: t('new7d', ...d.new7d) })))),
-    w.avalancheDangerLevel != null && el('div', { className: 'tile' }, el('h3', { textContent: t('avalanche') }),
-      level(w.avalancheDangerLevel),
-      w.avalancheRegion?.name && el('span', { className: 'meta', textContent: ` ${w.avalancheRegion.name}` }),
-      (w.avalancheProblems ?? []).map((p) => el('div', { className: 'facts', style: 'margin-top:.4rem' },
-        el('strong', { textContent: t('avalancheProblems')[p.type] ?? p.type }),
-        ` (${p.dangerLevel}) ${bounds(p)}`,
-        p.aspects?.length ? el('div', { textContent: t('avalancheAspects', p.aspects.map(compass).join(' ')) }) : null)),
-      w.avalancheOutlook && el('div', { className: 'facts', style: 'margin-top:.4rem' }, `${t('avalancheTomorrow')} `, level(w.avalancheOutlook.dangerLevel)),
-      w.avalancheValidUntil && el('div', { className: 'facts', textContent: t('avalancheValid', fmtStamp(w.avalancheValidUntil)) }),
-      el('div', { className: 'meta', style: 'margin-top:.5rem' }, link('https://www.slf.ch/en/avalanche-bulletin-and-snow-situation.html', t('slfLink')))),
-  ];
-  host.replaceChildren(
-    el('div', { className: 'report' }, tiles),
-    el('p', { className: 'meta' },
-      weather.conditionSources?.snow?.observedAt && `${t('reportStatus', fmtStamp(weather.conditionSources.snow.observedAt))} · `,
-      link(`${LAAX}/${lang}/weather`, 'laax.com')));
-}
-
-// Lift type from the LAAX name prefix: GB gondola, LSB cable car, SB chairlift, SL drag lift.
-function liftTypeOf(name) {
-  if (/^LSB\b/i.test(name)) return 'cablecar';
-  if (/^GB\b/i.test(name) || /^FlemX\b/i.test(name)) return 'gondola';
-  const chair = /^SB\s*(\d+)/i.exec(name);
-  if (chair) return `chairlift-${chair[1]}`;
-  if (/^SL\b/i.test(name)) return 'teleski';
-  return 'other';
-}
+// ---------- lifts and slopes ----------
+// Lift type from facilities.mjs (gondola, cablecar, chairlift-N, teleski, other): [emoji or svg, label].
+// No emoji shows a chairlift, so it is drawn: cable, hanger and a chair with backrest and footrest.
 const CHAIRLIFT_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M1 5.5 23 2.5" stroke="#9aa7b4" stroke-width="1.6" stroke-linecap="round"/><path d="M12 4v8" stroke="#c9d3dd" stroke-width="1.6"/><path d="M7 9.5v6.5h10" fill="none" stroke="#4dabf7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 12h5M17 16v3.5h-4" fill="none" stroke="#4dabf7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-function liftLabel(type) {
+function liftType(type) {
   const names = t('liftTypes');
-  const seats = /^chairlift-(\d+)$/.exec(type)?.[1];
+  const seats = /^chairlift-(\d+)$/.exec(type ?? '')?.[1];
   if (seats) return [CHAIRLIFT_SVG, names.chairlift.replace('{0}', seats)];
-  return [{ gondola: '🚡', cablecar: '🚠', teleski: '🎿' }[type] ?? '🚡', names[type] ?? names.other];
+  const icon = { gondola: '🚡', cablecar: '🚠', teleski: '🎿' }[type] ?? '🚡';
+  return [icon, names[type] ?? names.other];
 }
-
-function renderLifts(liftsPayload, weather) {
+function renderFacilities(data) {
   const host = $('#lifts-body');
   host.className = '';
-  const lifts = (liftsPayload.lifts ?? [])
-    .filter((l) => (l.seasons ?? []).includes('winter'))
-    .map((l) => {
-      const name = l.name?.en ?? l.name?.de ?? '?';
-      return { name, type: liftTypeOf(name), status: l.status, hours: l.today?.start && l.today?.lastUp ? `${l.today.start}–${l.today.lastUp}` : null, lastUp: l.today?.lastUp ?? null, next: l.nextOpening?.date ?? null };
-    })
-    .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
-  if (!lifts.length) throw new Error('no lifts');
-  const open = lifts.filter((l) => l.status === 'open');
-  const closed = lifts.filter((l) => l.status !== 'open');
-  const lastLift = open.map((l) => l.lastUp).filter(Boolean).sort().at(-1);
-  const sum = weather?.summary ?? {};
-  const fmtDay = (iso) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(new Date(`${iso}T12:00:00`));
-  const bar = (o, total) => el('div', { className: 'bar' }, el('span', { style: `width:${total ? Math.min(100, Math.round((o / total) * 100)) : 0}%` }));
-  const count = (text, o, total) => [el('div', { className: 'row' }, el('strong', { textContent: text })), bar(o, total)];
-  const item = (l, right) => {
-    const [icon, label] = liftLabel(l.type);
-    return el('li', { title: label },
-      el('span', icon.startsWith('<svg') ? { className: 'lifticon', innerHTML: icon } : { className: 'lifticon', textContent: icon }), l.name,
-      right && el('span', { className: 'meta', style: 'margin-left:auto', textContent: right }));
-  };
-  const other = lifts.filter((l) => l.status !== 'open' && l.status !== 'closed').length;
-  const tiles = [
-    el('div', { className: 'tile sector' }, el('h3', { textContent: t('lifts') }),
-      count(t('openCount', open.length, lifts.length), open.length, lifts.length),
-      lastLift && el('div', { className: 'meta', textContent: t('lastLift', lastLift) }),
-      other ? el('div', { className: 'meta', textContent: t('inPreparation', other) }) : null,
-      el('details', { open: open.length > 0 }, el('summary', { textContent: open.length ? `${t('openNow')} (${open.length})` : t('nothingOpen') }),
-        el('ul', { className: 'openlist' }, open.map((l) => item(l, l.hours)))),
-      closed.length ? el('details', {}, el('summary', { textContent: t('closedLifts', closed.length) }),
-        el('ul', { className: 'openlist' }, closed.map((l) => item(l, l.next ? t('opensOn', fmtDay(l.next)) : null)))) : null),
-    sum.slopesOpen && el('div', { className: 'tile sector' }, el('h3', { textContent: t('slopes') }),
-      count(t('openKm', sum.slopesOpen.open, sum.slopesOpen.total), sum.slopesOpen.open, sum.slopesOpen.total),
-      el('div', { className: 'meta', textContent: t('slopesNote') })),
-    sum.snowParks && el('div', { className: 'tile sector' }, el('h3', { textContent: t('snowparks') }),
-      count(t('openCount', sum.snowParks.open, sum.snowParks.total), sum.snowParks.open, sum.snowParks.total)),
+  const bar = (open, total) => el('div', { className: 'bar' }, el('span', { style: `width:${total ? Math.min(100, Math.round((open / total) * 100)) : 0}%` }));
+  const count = (label, text, open, total) => [
+    el('div', { className: 'row' }, el('span', { textContent: label }), el('strong', { textContent: text })),
+    bar(open, total),
   ];
-  host.replaceChildren(el('div', { className: 'sectors' }, tiles),
-    el('p', { className: 'meta' }, sum.observedAt && `${t('reportStatus', fmtStamp(sum.observedAt))} · `, link(`${LAAX}/${lang}/map`, t('liveSource'))));
+  const liftName = (i) => {
+    const [icon, label] = liftType(i.type);
+    return [el('span', icon.startsWith('<svg') ? { className: 'lifticon', innerHTML: icon } : { className: 'lifticon', textContent: icon }), i.name];
+  };
+  const fmtDay = (iso) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(new Date(`${iso}T12:00:00`));
+  const L = data.lifts;
+  const openLifts = L.openItems.map((i) => {
+    const hours = i.hours ? el('span', { className: 'meta', style: 'margin-left:auto', textContent: `${i.hours.start}–${i.hours.lastUp}` }) : null;
+    return el('li', { title: liftType(i.type)[1] }, liftName(i), hours);
+  });
+  const closedLifts = L.closedItems.map((i) => el('li', { title: liftType(i.type)[1] }, liftName(i),
+    i.nextOpening ? el('span', { className: 'meta', style: 'margin-left:auto', textContent: t('opensOn', fmtDay(i.nextOpening)) }) : null));
+  const tiles = [
+    el('div', { className: 'tile sector' },
+      el('h3', { textContent: t('lifts') }),
+      count(t('lifts'), t('openCount', L.open, L.total), L.open, L.total),
+      L.lastLift && el('div', { className: 'meta', textContent: t('lastLift', L.lastLift) }),
+      L.other ? el('div', { className: 'meta', textContent: t('inPreparation', L.other) }) : null,
+      el('details', { open: openLifts.length > 0 }, el('summary', { textContent: openLifts.length ? `${t('openNow')} (${openLifts.length})` : t('nothingOpen') }),
+        el('ul', { className: 'openlist' }, openLifts)),
+      closedLifts.length ? el('details', {}, el('summary', { textContent: t('closedLifts', closedLifts.length) }), el('ul', { className: 'openlist' }, closedLifts)) : null),
+    data.slopes && el('div', { className: 'tile sector' },
+      el('h3', { textContent: t('slopes') }),
+      count(t('slopes'), t('openKm', data.slopes.openKm, data.slopes.totalKm), data.slopes.openKm, data.slopes.totalKm),
+      el('div', { className: 'meta', textContent: t('slopesNote') })),
+    data.snowparks && el('div', { className: 'tile sector' },
+      el('h3', { textContent: t('snowparks') }),
+      count(t('snowparks'), t('openCount', data.snowparks.open, data.snowparks.total), data.snowparks.open, data.snowparks.total)),
+  ];
+  host.replaceChildren(
+    el('div', { className: 'sectors' }, tiles),
+    el('p', { className: 'meta' },
+      data.updated && `${t('reportStatus', new Date(data.updated).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }))} · `,
+      el('a', { href: data.source, target: '_blank', rel: 'noreferrer', textContent: t('liveSource') }),
+      data.stale && el('span', { className: 'error', textContent: ` · ${t('stale', data.error)}` })));
 }
 
-// ---------- links to LAAX ----------
-function renderLinks() {
-  $('#links').replaceChildren(
-    el('div', { className: 'tile' }, el('h3', { textContent: t('linkSnow') }), link(`${LAAX}/${lang}/weather`, 'laax.com'), el('br'), link('https://www.slf.ch/en/avalanche-bulletin-and-snow-situation.html', t('linkAvalanche'))),
-    el('div', { className: 'tile' }, el('h3', { textContent: t('linkLifts') }), link(`${LAAX}/${lang}/map`, 'laax.com')));
-}
+// ---------- data layer ----------
+// Runs in the browser: fetches Open-Meteo, Roundshot and xplores.ch (the API behind laax.com) directly.
+// All three allow calls from any web page, so no server is needed. Each block below is one module.
+const process = { env: {} }; // the modules read optional settings from process.env; none are set here
+
+// --- resort ---
+const mod_resort = (() => {
+  // Everything that identifies the ski resort in one place.
+  // Data for the live parts (snow report, lifts, webcam list) comes from xplores.ch, the platform behind laax.com.
+
+  const RESORT = {
+    name: 'LAAX',
+    lat: 46.805, // Laax valley station (Murschetg)
+    lon: 9.258,
+    timeZone: 'Europe/Zurich',
+    // Valley (Laax / Flims) and upper mountain (Crap Sogn Gion). Override with SNOW_ELEVATIONS="1100,2250".
+    elevations: [1100, 2250],
+    xplores: 'https://www.xplores.ch/api/public/resorts/laax',
+    site: 'https://www.laax.com',
+    slf: 'https://www.slf.ch/en/avalanche-bulletin-and-snow-situation.html',
+  };
+
+  return { RESORT };
+})();
+
+// --- xplores ---
+const mod_xplores = (() => {
+  const { RESORT } = mod_resort;
+  // Small client for the public xplores.ch API that feeds laax.com. Requests made within 60 s share one answer,
+  // so the snow report and the lift status do not download the weather payload twice.
+
+
+  const MEMO_MS = 60 * 1000;
+  const memo = new Map();
+
+  function fetchXplores(path, { refresh = false } = {}) {
+    const hit = memo.get(path);
+    if (!refresh && hit && Date.now() - hit.at < MEMO_MS) return hit.promise;
+    const promise = (async () => {
+      const res = await fetch(`${RESORT.xplores}/${path}`, { signal: AbortSignal.timeout(20000) });
+      if (!res.ok) throw new Error(`xplores ${path.split('?')[0]}: HTTP ${res.status}`);
+      return res.json();
+    })();
+    memo.set(path, { at: Date.now(), promise });
+    promise.catch(() => memo.delete(path)); // failures are not remembered
+    return promise;
+  }
+
+  return { fetchXplores };
+})();
+
+// --- snow ---
+const mod_snow = (() => {
+  const { RESORT } = mod_resort;
+  // Kachelmann's compact forecast has no snowfall or snow depth, so those come
+  // from the Open-Meteo forecast API (public, no key) for the same location.
+
+
+  const LAT = RESORT.lat;
+  const LON = RESORT.lon;
+  const SNOW_ELEVATIONS = (process.env.SNOW_ELEVATIONS ?? RESORT.elevations.join(','))
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0);
+
+  const SNOW_SOURCE = 'https://open-meteo.com/';
+
+  /** Turns the Open-Meteo hourly arrays into per-day summaries and an hourly lookup. */
+  function buildSnow(payload) {
+    const h = payload.hourly;
+    const hours = h.time.map((t, i) => ({
+      date: t.slice(0, 10),
+      hour: Number(t.slice(11, 13)),
+      snowCm: h.snowfall[i] ?? 0,
+      depthCm: h.snow_depth[i] == null ? null : Math.round(h.snow_depth[i] * 100),
+      freezingM: h.freezing_level_height[i] == null ? null : Math.round(h.freezing_level_height[i]),
+    }));
+
+    const byDate = new Map();
+    for (const x of hours) {
+      const d = byDate.get(x.date) ?? { snowCm: 0, depthCm: null, freezingMin: null, freezingMax: null };
+      d.snowCm += x.snowCm;
+      if (x.depthCm != null) d.depthCm = x.depthCm; // last value of the day
+      if (x.freezingM != null) {
+        d.freezingMin = d.freezingMin == null ? x.freezingM : Math.min(d.freezingMin, x.freezingM);
+        d.freezingMax = d.freezingMax == null ? x.freezingM : Math.max(d.freezingMax, x.freezingM);
+      }
+      byDate.set(x.date, d);
+    }
+    for (const d of byDate.values()) d.snowCm = Math.round(d.snowCm * 10) / 10;
+
+    return { elevation: payload.elevation, days: Object.fromEntries(byDate), hours };
+  }
+
+  /** Snowfall in cm between two hours of a day. endHour <= startHour means it wraps past midnight. */
+  function snowBetween(snow, date, startHour, endHour) {
+    if (startHour == null || endHour == null) return null;
+    const idx = snow.hours.findIndex((x) => x.date === date && x.hour === startHour);
+    if (idx < 0) return null;
+    const len = ((endHour - startHour + 24) % 24) || 1;
+    const sum = snow.hours.slice(idx, idx + len).reduce((s, x) => s + x.snowCm, 0);
+    return Math.round(sum * 10) / 10;
+  }
+
+  async function fetchSnow(elevation) {
+    const url = new URL('https://api.open-meteo.com/v1/forecast');
+    url.search = new URLSearchParams({
+      latitude: LAT,
+      longitude: LON,
+      elevation,
+      hourly: 'snowfall,snow_depth,freezing_level_height',
+      forecast_days: 6,
+      timezone: 'Europe/Zurich',
+    });
+    const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`Open-Meteo: HTTP ${res.status}`);
+    return buildSnow(await res.json());
+  }
+
+  return { SNOW_ELEVATIONS, SNOW_SOURCE, buildSnow, snowBetween, fetchSnow };
+})();
+
+// --- openmeteo-forecast ---
+const mod_openmeteo_forecast = (() => {
+  const { RESORT } = mod_resort;
+  // Forecast from Open-Meteo with the MeteoSwiss ICON-CH2 model (2 km, about 5 days). Needs no browser, so it
+  // is used on weak hosts (FORECAST_SOURCE=openmeteo). Returns the same shape as parseForecast in weather.mjs;
+  // rows and parts carry a WMO weather code (`wmo`, `night`) instead of a Kachelmann symbol.
+
+  const OM_MODEL = 'meteoswiss_icon_ch2';
+  const OM_SOURCE = 'https://open-meteo.com/en/docs/meteoswiss-api';
+  const LAT = RESORT.lat;
+  const LON = RESORT.lon;
+  const ELEVATION = RESORT.elevations[0];
+  const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  const compass = (deg) => (deg == null ? null : COMPASS[Math.round(deg / 45) % 8]);
+  const round1 = (v) => Math.round(v * 10) / 10;
+  const pad = (h) => String(h).padStart(2, '0');
+  // Higher rank = more significant weather; a day part shows its most significant hour.
+  const rank = (code) => (code >= 95 ? 9 : code >= 71 && code <= 86 && code !== 80 && code !== 81 && code !== 82 ? 8 : code >= 51 ? 7 : code >= 45 ? 4 : code);
+  const PARTS = { morning: [6, 12], afternoon: [12, 18], evening: [18, 24] };
+
+  /** Builds the forecast object from an Open-Meteo hourly payload. `now` limits rows to the current hour onward. */
+  function buildForecast(payload, now = new Date()) {
+    const h = payload.hourly;
+    const nowKey = `${now.toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' })}T${pad(Number(now.toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Europe/Zurich' })) % 24)}:00`;
+    const byDay = new Map();
+    h.time.forEach((time, i) => {
+      if (h.temperature_2m[i] == null || h.weather_code[i] == null || time < nowKey) return;
+      const date = time.slice(0, 10);
+      const startHour = Number(time.slice(11, 13));
+      if (!byDay.has(date)) byDay.set(date, []);
+      byDay.get(date).push({
+        time: `${pad(startHour)}:00 - ${pad((startHour + 1) % 24)}:00`,
+        startHour,
+        endHour: (startHour + 1) % 24,
+        wmo: h.weather_code[i],
+        night: h.is_day[i] === 0,
+        temp: Math.round(h.temperature_2m[i]),
+        rainMm: round1(h.precipitation[i] ?? 0),
+        windDir: compass(h.wind_direction_10m[i]),
+        windKmh: h.wind_speed_10m[i] == null ? null : Math.round(h.wind_speed_10m[i]),
+      });
+    });
+    const days = [...byDay].map(([date, rows]) => {
+      const temps = rows.map((r) => r.temp);
+      const parts = {};
+      for (const [k, [from, to]] of Object.entries(PARTS)) {
+        const inPart = rows.filter((r) => r.startHour >= from && r.startHour < to);
+        if (!inPart.length) { parts[k] = null; continue; }
+        const top = inPart.reduce((a, b) => (rank(b.wmo) > rank(a.wmo) ? b : a));
+        parts[k] = { wmo: top.wmo, night: k === 'evening' ? inPart.at(-1).night : inPart.every((r) => r.night) };
+      }
+      return {
+        date,
+        label: date,
+        tempMax: Math.max(...temps),
+        tempMin: Math.min(...temps),
+        rainMm: round1(rows.reduce((s, r) => s + r.rainMm, 0)),
+        windMaxKmh: Math.max(...rows.map((r) => r.windKmh ?? 0)),
+        parts,
+        rows,
+      };
+    });
+    return { location: RESORT.name, model: 'MeteoSwiss ICON-CH2', run: null, source: OM_SOURCE, days };
+  }
+
+  async function fetchOpenMeteoForecast() {
+    const url = new URL('https://api.open-meteo.com/v1/forecast');
+    url.search = new URLSearchParams({
+      latitude: LAT,
+      longitude: LON,
+      elevation: ELEVATION,
+      models: OM_MODEL,
+      hourly: 'temperature_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,is_day',
+      forecast_days: 6,
+      timezone: 'Europe/Zurich',
+    });
+    const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`Open-Meteo forecast: HTTP ${res.status}`);
+    const forecast = buildForecast(await res.json());
+    if (!forecast.days.length) throw new Error('Open-Meteo forecast: no data');
+    return forecast;
+  }
+
+  return { OM_MODEL, OM_SOURCE, buildForecast, fetchOpenMeteoForecast };
+})();
+
+// --- weather ---
+const mod_weather = (() => {
+  const { fetchOpenMeteoForecast } = mod_openmeteo_forecast;
+  const { fetchSnow, SNOW_ELEVATIONS, SNOW_SOURCE, snowBetween } = mod_snow;
+  // Forecast: Open-Meteo with the MeteoSwiss ICON-CH2 model (openmeteo-forecast.mjs), plus snowfall and snow
+  // depth per elevation (snow.mjs). No browser or scraping needed.
+
+
+  const TTL_MS = 30 * 60 * 1000; // the model runs update several times per day
+
+  /**
+   * Adds snowfall and snow depth per elevation (same order as `snows`) plus the 0 °C line to the
+   * forecast days. day.snow[i] and row.snowCm[i] belong to forecast.snow.elevations[i].
+   */
+  function mergeSnow(forecast, snows) {
+    for (const day of forecast.days) {
+      day.snow = snows.map((snow) => {
+        const s = snow.days[day.date];
+        return { snowCm: s?.snowCm ?? null, depthCm: s?.depthCm ?? null };
+      });
+      const f = snows[0].days[day.date];
+      day.freezing = f ? { min: f.freezingMin, max: f.freezingMax } : null;
+      for (const row of day.rows) row.snowCm = snows.map((snow) => snowBetween(snow, day.date, row.startHour, row.endHour));
+    }
+    forecast.snow = { elevations: snows.map((s) => Math.round(s.elevation)), source: SNOW_SOURCE };
+    return forecast;
+  }
+
+  let cache = null;
+  let inflight = null;
+
+  async function getForecast({ refresh = false } = {}) {
+    if (!refresh && cache && Date.now() - cache.at < TTL_MS) return cache.data;
+    return loadForecast();
+  }
+
+  function loadForecast() {
+    inflight ??= (async () => {
+      try {
+        const [forecast, snows] = await Promise.all([
+          fetchOpenMeteoForecast(),
+          Promise.all(SNOW_ELEVATIONS.map(fetchSnow)).catch((e) => ({ error: e.message })),
+        ]);
+        const data = { ...forecast, fetchedAt: new Date().toISOString() };
+        if (snows.error) data.snowError = snows.error;
+        else mergeSnow(data, snows);
+        cache = { at: Date.now(), data };
+        return data;
+      } catch (err) {
+        if (cache) return { ...cache.data, stale: true, error: err.message };
+        throw err;
+      } finally {
+        inflight = null;
+      }
+    })();
+    return inflight;
+  }
+
+  return { mergeSnow, getForecast };
+})();
+
+// --- webcams ---
+const mod_webcams = (() => {
+  // Roundshot webcams: the camera pages are Angular apps, but they read a public
+  // structure.json that lists the newest panorama images in several sizes.
+
+  // The key is the Roundshot slug (laax.roundshot.com/<slug>/). The first camera is also the page background.
+  const CAMERAS = {
+    'crap-sogn-gion-plaun': { title: 'Crap Sogn Gion Plaun · 2228 m', page: 'https://laax.roundshot.com/crap-sogn-gion-plaun/#/' },
+    'crap-sogn-gion-park': { title: 'Crap Sogn Gion Park · 2228 m', page: 'https://laax.roundshot.com/crap-sogn-gion-park/#/' },
+    cassons: { title: 'Cassons · 2510 m', page: 'https://laax.roundshot.com/cassons/#/' },
+    'mutta-rodunda': { title: 'Mutta Rodunda · 2370 m', page: 'https://laax.roundshot.com/mutta-rodunda/#/' },
+    'la-siala': { title: 'La Siala · 2810 m', page: 'https://laax.roundshot.com/la-siala/#/' },
+    rocksresort: { title: 'LAAX rocksresort · 1100 m', page: 'https://laax.roundshot.com/rocksresort/#/' },
+  };
+
+  const TTL_MS = 5 * 60 * 1000;
+  const zurichOffsetMs = (t) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Zurich', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+      .formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - t;
+  };
+  /** Roundshot's datetime is Swiss wall-clock time written as if it were UTC (it matches the image URL). */
+  function roundshotTime(datetime) {
+    const wall = datetime * 1000;
+    const guess = wall - zurichOffsetMs(wall);
+    return new Date(wall - zurichOffsetMs(guess)).toISOString();
+  }
+  const cache = new Map();
+
+  /** Picks the newest finished image from a Roundshot structure.json payload. */
+  function pickLatest(structure) {
+    const finished = (structure.images ?? []).filter((i) => i.status === 'finished' && i.structure);
+    finished.sort((a, b) => b.datetime - a.datetime);
+    const latest = finished[0];
+    if (!latest) return null;
+    const url = (key) => latest.structure[key]?.url_full ?? null;
+    return {
+      taken: roundshotTime(latest.datetime),
+      altitude: latest.position?.altitude ?? null,
+      preview: url('oneeighth'),
+      quarter: url('quarter'),
+      half: url('half'),
+      full: url('full3') ?? url('full2') ?? url('full'),
+      history: pickHistory(finished),
+    };
+  }
+  const HISTORY_MS = 60 * 60 * 1000;
+  /** Images of the hour up to the newest one, oldest first (for the animation). Expects inished newest first. */
+  function pickHistory(finished) {
+    if (!finished.length) return [];
+    const newest = finished[0].datetime * 1000;
+    return finished
+      .filter((i) => newest - i.datetime * 1000 <= HISTORY_MS && i.structure.quarter?.url_full)
+      .reverse()
+      .map((i) => ({ taken: roundshotTime(i.datetime), quarter: i.structure.quarter.url_full, half: i.structure.half?.url_full ?? i.structure.quarter.url_full }));
+  }
+
+  async function loadCamera(id) {
+    const cam = CAMERAS[id];
+    const res = await fetch(`${cam.page.split('#')[0]}structure.json`, {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`Roundshot ${id}: HTTP ${res.status}`);
+    const latest = pickLatest(await res.json());
+    if (!latest) throw new Error(`Roundshot ${id}: no finished image`);
+    return { id, title: cam.title, page: cam.page, ...latest };
+  }
+
+  async function getCamera(id, { refresh = false } = {}) {
+    if (!CAMERAS[id]) throw new Error(`Unknown camera: ${id}`);
+    const hit = cache.get(id);
+    if (!refresh && hit && Date.now() - hit.at < TTL_MS) return hit.data;
+    try {
+      const data = await loadCamera(id);
+      cache.set(id, { at: Date.now(), data });
+      return data;
+    } catch (err) {
+      if (hit) return { ...hit.data, stale: true };
+      throw err;
+    }
+  }
+
+  async function getAllCameras(opts) {
+    const ids = Object.keys(CAMERAS);
+    const results = await Promise.allSettled(ids.map((id) => getCamera(id, opts)));
+    return results.map((r, i) =>
+      r.status === 'fulfilled'
+        ? r.value
+        : { id: ids[i], title: CAMERAS[ids[i]].title, page: CAMERAS[ids[i]].page, error: r.reason.message },
+    );
+  }
+
+  return { CAMERAS, roundshotTime, pickLatest, pickHistory, getCamera, getAllCameras };
+})();
+
+// --- snowreport ---
+const mod_snowreport = (() => {
+  const { RESORT } = mod_resort;
+  const { fetchXplores } = mod_xplores;
+  // LAAX snow report: measured snow depths, estimates, avalanche bulletin (SLF) and new snow, from the public
+  // xplores.ch weather endpoint that also feeds laax.com. Cached for 15 minutes.
+
+
+  const REPORT_PAGE = { en: `${RESORT.site}/en/weather`, de: `${RESORT.site}/de/weather` };
+  const TTL_MS = 15 * 60 * 1000;
+
+  /** Maps the xplores weather payload to the report shown on the page. Missing blocks become null/empty. */
+  function buildSnowReport(payload) {
+    const w = payload.weather ?? {};
+    const depths = (w.stations ?? [])
+      .filter((s) => s.snow && (s.snow.height != null || s.snow.range))
+      .map((s) => {
+        const estimate = s.snow.kind !== 'measured';
+        return {
+          name: s.snow.place?.label ?? s.label,
+          elevation: s.snow.place?.elevationMeters ?? s.elevationMeters ?? null,
+          cm: estimate ? null : s.snow.height,
+          estimate,
+          range: estimate && s.snow.range ? [s.snow.range.from, s.snow.range.to] : null,
+          new24h: s.snow.new24h ?? 0,
+          newSnow7d: s.snow.newSnow7d ? [s.snow.newSnow7d.from, s.snow.newSnow7d.to] : null,
+          updated: s.snow.updatedAt ?? null,
+          temperature: s.temperature ?? null,
+        };
+      })
+      .sort((a, b) => (b.elevation ?? 0) - (a.elevation ?? 0));
+
+    return {
+      updated: payload.conditionSources?.snow?.observedAt ?? w.observedAt ?? null,
+      depths,
+      new24h: payload.summary?.snowHeight?.new24h ?? null,
+      avalancheLevel: w.avalancheDangerLevel ?? null,
+      avalanche: w.avalancheDangerLevel == null ? null : {
+        level: w.avalancheDangerLevel,
+        region: w.avalancheRegion?.name ?? null,
+        updated: w.avalancheUpdatedAt ?? null,
+        validUntil: w.avalancheValidUntil ?? null,
+        outlook: w.avalancheOutlook ? { day: w.avalancheOutlook.day, level: w.avalancheOutlook.dangerLevel } : null,
+        problems: (w.avalancheProblems ?? []).map((p) => ({
+          type: p.type,
+          level: p.dangerLevel,
+          aspects: p.aspects ?? [],
+          lowerBound: p.lowerBound == null ? null : Number(p.lowerBound),
+          upperBound: p.upperBound == null ? null : Number(p.upperBound),
+          timePeriod: p.timePeriod ?? null,
+        })),
+      },
+      source: REPORT_PAGE,
+      slf: RESORT.slf,
+    };
+  }
+
+  let cache = null;
+
+  async function load(refresh) {
+    const report = buildSnowReport(await fetchXplores('weather?locale=en', { refresh }));
+    if (!report.depths.length) throw new Error('LAAX snow report: no snow stations found (format changed?)');
+    return report;
+  }
+
+  async function getSnowReport({ refresh = false } = {}) {
+    if (!refresh && cache && Date.now() - cache.at < TTL_MS) return cache.data;
+    try {
+      const data = await load(refresh);
+      cache = { at: Date.now(), data };
+      return data;
+    } catch (err) {
+      if (cache) return { ...cache.data, stale: true, error: err.message };
+      throw err;
+    }
+  }
+
+  return { REPORT_PAGE, buildSnowReport, getSnowReport };
+})();
+
+// --- facilities ---
+const mod_facilities = (() => {
+  const { RESORT } = mod_resort;
+  const { fetchXplores } = mod_xplores;
+  // Lift, slope and snowpark status of LAAX from the public xplores.ch API that feeds laax.com:
+  // - /lifts?season=winter lists every lift with status, today's hours and the next opening date.
+  // - The `summary` block of /weather has the open slope kilometres and the snowparks.
+  // The API gives no per-slope list, so slopes are only shown as open/total kilometres.
+
+
+  const LIVE_URL = `${RESORT.site}/en/map`;
+  const TTL_MS = 5 * 60 * 1000;
+
+  /** Lift type from the name prefix used by LAAX: GB gondola, LSB cable car, SB chairlift, SL drag lift. */
+  function liftType(name) {
+    if (/^LSB\b/i.test(name)) return 'cablecar';
+    if (/^GB\b/i.test(name) || /^FlemX\b/i.test(name)) return 'gondola';
+    const chair = /^SB\s*(\d+)/i.exec(name);
+    if (chair) return `chairlift-${chair[1]}`;
+    if (/^SL\b/i.test(name)) return 'teleski';
+    return 'other';
+  }
+
+  const statusOf = (s) => (s === 'open' || s === 'closed' ? s : 'other');
+
+  /** Builds the facilities summary from the lifts and weather payloads. */
+  function buildFacilities(liftsPayload, weatherPayload) {
+    const lifts = (liftsPayload.lifts ?? [])
+      .filter((l) => (l.seasons ?? []).includes('winter'))
+      .map((l) => {
+        const name = l.name?.en ?? l.name?.de ?? '?';
+        return {
+          name,
+          type: liftType(name),
+          status: statusOf(l.status),
+          hours: l.today?.start && l.today?.lastUp ? { start: l.today.start, lastUp: l.today.lastUp } : null,
+          note: l.message?.en ?? l.closureReason ?? null,
+          nextOpening: l.nextOpening?.date ?? null,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+    const open = lifts.filter((l) => l.status === 'open');
+    const lastUps = open.map((l) => l.hours?.lastUp).filter(Boolean).sort();
+    const sum = weatherPayload?.summary ?? {};
+    return {
+      updated: sum.observedAt ?? null,
+      lifts: {
+        open: open.length,
+        total: lifts.length,
+        other: lifts.filter((l) => l.status === 'other').length,
+        lastLift: lastUps.at(-1) ?? null,
+        openItems: open,
+        closedItems: lifts.filter((l) => l.status !== 'open'),
+      },
+      slopes: sum.slopesOpen ? { openKm: sum.slopesOpen.open, totalKm: sum.slopesOpen.total } : null,
+      snowparks: sum.snowParks ? { open: sum.snowParks.open, total: sum.snowParks.total } : null,
+      source: LIVE_URL,
+    };
+  }
+
+  let cache = null;
+
+  async function getFacilities({ refresh = false } = {}) {
+    if (!refresh && cache && Date.now() - cache.at < TTL_MS) return cache.data;
+    try {
+      const [liftsPayload, weatherPayload] = await Promise.all([
+        fetchXplores('lifts?season=winter', { refresh }),
+        fetchXplores('weather?locale=en', { refresh }).catch(() => null), // lifts alone are still useful
+      ]);
+      if (!liftsPayload.lifts?.length) throw new Error('LAAX lifts: no lifts found (format changed?)');
+      const data = buildFacilities(liftsPayload, weatherPayload);
+      cache = { at: Date.now(), data };
+      return data;
+    } catch (err) {
+      if (cache) return { ...cache.data, stale: true, error: err.message };
+      throw err;
+    }
+  }
+
+  return { LIVE_URL, liftType, buildFacilities, getFacilities };
+})();
+
+const api = {
+  forecast: (refresh) => mod_weather.getForecast({ refresh }),
+  snowreport: (refresh) => mod_snowreport.getSnowReport({ refresh }),
+  facilities: (refresh) => mod_facilities.getFacilities({ refresh }),
+  webcams: (refresh) => mod_webcams.getAllCameras({ refresh }),
+};
 
 // ---------- load ----------
-async function load() {
+async function load(refresh = false) {
   $('#reload').disabled = true;
-  const weatherDone = Promise.all(ELEVATIONS.map((e, i) => getJson(forecastUrl(e, i === 0))))
-    .then(renderForecast)
-    .catch((e) => $('#weather-body').replaceChildren(el('span', { className: 'error', textContent: t('forecastFailed', e.message) })));
-  const camsDone = Promise.all(CAMS.map(loadCam)).then(renderCams)
-    .catch((e) => $('#cams').replaceChildren(el('span', { className: 'error', textContent: t('webcamsFailed', e.message) })));
-  const weatherPayload = getJson(`${XPLORES}/weather?locale=en`);
+  const forecast = api.forecast(refresh).then((d) => (DEMO ? demoForecast(d) : d));
+  const report = api.snowreport(refresh);
   const showError = (sel, key) => (e) => $(sel).replaceChildren(el('span', { className: 'error', textContent: t(key, e.message) }));
-  const snowDone = weatherPayload.then(renderSnow).catch(showError('#snow-body', 'snowFailed'));
-  const liftsDone = Promise.all([getJson(`${XPLORES}/lifts?season=winter`), weatherPayload.catch(() => null)])
-    .then(([l, w]) => renderLifts(l, w)).catch(showError('#lifts-body', 'liftsFailed'));
-  await Promise.all([weatherDone, camsDone, snowDone, liftsDone]);
+
+  const weatherDone = forecast.then(renderForecast, showError('#weather-body', 'forecastFailed'));
+  forecast.then((data) => setSnowfall(DEMO || snowWithin24h(data)), () => {});
+  const snowDone = Promise.allSettled([report, forecast]).then(([r, f]) => {
+    if (r.status === 'fulfilled') renderSnow(r.value, f.status === 'fulfilled' ? f.value : null);
+    else showError('#snow-body', 'reportFailed')(r.reason);
+  });
+  const camsDone = api.webcams(refresh).then(renderCams, showError('#cams', 'webcamsFailed'));
+  const liftsDone = api.facilities(refresh).then(renderFacilities, showError('#lifts-body', 'liftsFailed'));
+  await Promise.all([weatherDone, snowDone, camsDone, liftsDone]);
   $('#updated').textContent = t('updated', new Date().toLocaleTimeString(locale, { timeStyle: 'short' }));
   $('#reload').disabled = false;
 }
@@ -495,18 +1221,14 @@ async function load() {
 document.documentElement.lang = lang;
 document.title = t('title');
 document.querySelectorAll('[data-i18n]').forEach((n) => { n.textContent = t(n.dataset.i18n); });
-$('#credits').append(
-  ...t('creditWeather', '\u0000').split('\u0000').flatMap((part, i, a) => [part, i < a.length - 1 ? link('https://open-meteo.com/', 'Open-Meteo.com') : '']),
-  ' ',
-  ...t('creditCams', '\u0000').split('\u0000').flatMap((part, i, a) => [part, i < a.length - 1 ? link('https://laax.roundshot.com/', 'Roundshot') : '']));
-$('#weather-body').textContent = t('loading');
-$('#cams').textContent = t('loading');
+$('#weather-body').textContent = t('loadingForecast');
 $('#snow-body').textContent = t('loading');
+$('#cams').textContent = t('loading');
 $('#lifts-body').textContent = t('loading');
 persistOpen($('#cams-section'), 'briefing.section.webcams');
-renderLinks();
-$('#reload').addEventListener('click', load);
+$('#reload').addEventListener('click', () => load(true));
 load();
+setInterval(() => load(), 10 * 60 * 1000);
 </script>
 </body>
 </html>
