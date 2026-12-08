@@ -22,7 +22,7 @@ Options in the URL: `?lang=de` or `?lang=en` (default: browser language), `?demo
 The script in `index.html` has these parts, top to bottom: translations (`I18N`), page rendering, a "data layer" (one block per data source), and `load()`.
 
 - Webcams: the `CAMERAS` list in the `webcams` block of the data layer (key = Roundshot slug). The first camera is also the page background.
-- Location and elevations: the `RESORT` object in the `resort` block (`elevations` are the two snow columns).
+- Location and elevations: the `RESORT` object in the `resort` block (`elevations` = valley and mountain: the two snow columns and the two temperatures on the day chips; the hourly table is valley only).
 - Update interval: the last line (`setInterval`, every 10 minutes), plus the Reload button.
 
 Not available without a server: caches that survive a reload, and the "download" of the full 360° image as a file (the link opens it at Roundshot instead).

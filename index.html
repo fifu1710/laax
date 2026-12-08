@@ -65,7 +65,9 @@
 .wicon { display:inline-block; width:40px; line-height:40px; font-size:28px; text-align:center; }
 td .wicon { width:26px; line-height:26px; font-size:18px; vertical-align:middle; }
     .parts figcaption { font-size:.65rem; color:var(--muted); }
-    .temps { font-size:1.3rem; margin:.4rem 0 .2rem; }
+    .temps { font-size:1.1rem; margin:.4rem 0 .2rem; }
+    .trow { display:flex; justify-content:center; align-items:baseline; gap:.25rem; }
+    .tlabel { color:var(--muted); font-size:.7rem; text-transform:uppercase; letter-spacing:.04em; margin-right:.25rem; }
     .max { color:var(--warm); } .min { color:var(--cold); }
     .facts { color:var(--muted); font-size:.85rem; }
     .snowpair { display:grid; grid-template-columns:1fr 1fr; gap:.4rem; margin:.5rem 0; }
@@ -158,7 +160,8 @@ ul.openlist .dot { margin-left:.35rem; margin-right:.75rem; outline:1px solid #8
       .day .date { grid-column:1; grid-row:2; margin:0; }
       .day .parts { grid-column:2; grid-row:1 / span 2; }
       .day .parts img { width:32px; height:32px; }
-      .day .temps { grid-column:3; grid-row:1 / span 2; margin:0; font-size:1.2rem; }
+      .day .temps { grid-column:3; grid-row:1 / span 2; margin:0; font-size:1rem; }
+      .trow { justify-content:space-between; }
       .day .snowpair, .day .facts { grid-column:1 / -1; }
       .day .snowpair { margin:.5rem 0 .25rem; }
       .days > .detail { grid-column:1 / -1; }
@@ -215,7 +218,7 @@ const I18N = {
     am: 'am', pm: 'pm', eve: 'eve', hint: 'Click for hourly details',
     wind: 'wind', rain: 'rain', base: 'base {0} cm', noNewSnow: 'no new snow', noSnowData: 'no snow data',
     freezingLine: '0° line {0}–{1} m', freezingTitle: 'Height of the 0 °C line',
-    cols: ['Time', '', 'Temp', 'Rain', 'Wind'], snowCol: 'Snow {0} m',
+    cols: ['Time', '', 'Temp valley', 'Rain', 'Wind'], snowCol: 'Snow {0} m', valley: 'Valley', mountain: 'Mountain',
     model: 'Model', run: 'Run', snowSource: 'snow',
     forecastFailed: 'Forecast failed: {0}', snowFailed: 'Snow data unavailable: {0}', reportFailed: 'Snow report unavailable: {0}',
     stale: 'stale ({0})', modelDepth: 'model {0} cm',
@@ -245,7 +248,7 @@ const I18N = {
     am: 'vorm.', pm: 'nachm.', eve: 'abends', hint: 'Klicken für Stundenwerte',
     wind: 'Wind', rain: 'Regen', base: 'Basis {0} cm', noNewSnow: 'kein Neuschnee', noSnowData: 'keine Schneedaten',
     freezingLine: 'Nullgradgrenze {0}–{1} m', freezingTitle: 'Höhe der 0-°C-Grenze',
-    cols: ['Zeit', '', 'Temp.', 'Regen', 'Wind'], snowCol: 'Schnee {0} m',
+    cols: ['Zeit', '', 'Temp. Tal', 'Regen', 'Wind'], snowCol: 'Schnee {0} m', valley: 'Tal', mountain: 'Berg',
     model: 'Modell', run: 'Lauf', snowSource: 'Schnee',
     forecastFailed: 'Vorhersage fehlgeschlagen: {0}', snowFailed: 'Schneedaten nicht verfügbar: {0}', reportFailed: 'Schneebericht nicht verfügbar: {0}',
     stale: 'veraltet ({0})', modelDepth: 'Modell {0} cm',
@@ -285,6 +288,10 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 const fmtTemp = (v) => (v == null ? '–' : `${v}°`);
+// One line of a day chip: label (valley / mountain), max and min temperature.
+const tempRow = (label, max, min, elevation) => el('div', { className: 'trow', title: elevation ? `${label} · ${elevation} m` : label },
+  el('span', { className: 'tlabel', textContent: label }),
+  el('span', { className: 'max', textContent: fmtTemp(max) }), ' / ', el('span', { className: 'min', textContent: fmtTemp(min) }));
 const weekday = (iso) => new Intl.DateTimeFormat(locale, { weekday: 'long' }).format(new Date(`${iso}T12:00:00`));
 const shortDate = (iso) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long' }).format(new Date(`${iso}T12:00:00`));
 // Forecast rows carry a WMO weather code (emoji + text from I18N.wmo).
@@ -354,7 +361,9 @@ function renderForecast(data) {
       el('div', { className: 'date', textContent: shortDate(day.date) }),
       level === 3 && el('div', {}, el('span', { className: 'powder', textContent: 'Powder!' })),
       el('div', { className: 'parts' }, parts),
-      el('div', { className: 'temps' }, el('span', { className: 'max', textContent: fmtTemp(day.tempMax) }), ' / ', el('span', { className: 'min', textContent: fmtTemp(day.tempMin) })),
+      el('div', { className: 'temps' },
+        tempRow(t('valley'), day.tempMax, day.tempMin, elevations[0]),
+        day.tempMountainMax != null && tempRow(t('mountain'), day.tempMountainMax, day.tempMountainMin, elevations[1])),
       elevations.length ? snowPair(day, elevations) : null,
       el('div', { className: 'facts', textContent: `💨 ${day.windMaxKmh ?? '–'} km/h · 💧 ${day.rainMm} mm` }),
       day.freezing?.max != null && el('div', { className: 'facts', title: t('freezingTitle'), textContent: t('freezingLine', day.freezing.min, day.freezing.max) }));
@@ -680,8 +689,8 @@ const mod_resort = (() => {
     lat: 46.805, // Laax valley station (Murschetg)
     lon: 9.258,
     timeZone: 'Europe/Zurich',
-    // Valley (Laax / Flims) and upper mountain (Crap Sogn Gion). Override with SNOW_ELEVATIONS="1100,2250".
-    elevations: [1100, 2250],
+    // Valley (Laax Murschetg) and mountain (Crap Sogn Gion station). Used for snow, temperature and the day chips.
+    elevations: [1100, 2252],
     xplores: 'https://www.xplores.ch/api/public/resorts/laax',
     site: 'https://www.laax.com',
     slf: 'https://www.slf.ch/en/avalanche-bulletin-and-snow-situation.html',
@@ -798,7 +807,8 @@ const mod_openmeteo_forecast = (() => {
   const OM_SOURCE = 'https://open-meteo.com/en/docs/meteoswiss-api';
   const LAT = RESORT.lat;
   const LON = RESORT.lon;
-  const ELEVATION = RESORT.elevations[0];
+  const ELEVATION = RESORT.elevations[0]; // rows, icons, rain and wind are for the valley
+  const MOUNTAIN_ELEVATION = RESORT.elevations[1]; // only the temperature is also fetched for the mountain
   const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   const compass = (deg) => (deg == null ? null : COMPASS[Math.round(deg / 45) % 8]);
   const round1 = (v) => Math.round(v * 10) / 10;
@@ -808,8 +818,9 @@ const mod_openmeteo_forecast = (() => {
   const PARTS = { morning: [6, 12], afternoon: [12, 18], evening: [18, 24] };
 
   /** Builds the forecast object from an Open-Meteo hourly payload. `now` limits rows to the current hour onward. */
-  function buildForecast(payload, now = new Date()) {
+  function buildForecast(payload, now = new Date(), mountain = null) {
     const h = payload.hourly;
+    const mountainTemp = new Map((mountain?.hourly?.time ?? []).map((t, i) => [t, mountain.hourly.temperature_2m[i]]));
     const nowKey = `${now.toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' })}T${pad(Number(now.toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Europe/Zurich' })) % 24)}:00`;
     const byDay = new Map();
     h.time.forEach((time, i) => {
@@ -824,6 +835,7 @@ const mod_openmeteo_forecast = (() => {
         wmo: h.weather_code[i],
         night: h.is_day[i] === 0,
         temp: Math.round(h.temperature_2m[i]),
+        tempMountain: mountainTemp.get(time) == null ? null : Math.round(mountainTemp.get(time)),
         rainMm: round1(h.precipitation[i] ?? 0),
         windDir: compass(h.wind_direction_10m[i]),
         windKmh: h.wind_speed_10m[i] == null ? null : Math.round(h.wind_speed_10m[i]),
@@ -831,6 +843,7 @@ const mod_openmeteo_forecast = (() => {
     });
     const days = [...byDay].map(([date, rows]) => {
       const temps = rows.map((r) => r.temp);
+      const mtnTemps = rows.map((r) => r.tempMountain).filter((v) => v != null);
       const parts = {};
       for (const [k, [from, to]] of Object.entries(PARTS)) {
         const inPart = rows.filter((r) => r.startHour >= from && r.startHour < to);
@@ -843,6 +856,8 @@ const mod_openmeteo_forecast = (() => {
         label: date,
         tempMax: Math.max(...temps),
         tempMin: Math.min(...temps),
+        tempMountainMax: mtnTemps.length ? Math.max(...mtnTemps) : null,
+        tempMountainMin: mtnTemps.length ? Math.min(...mtnTemps) : null,
         rainMm: round1(rows.reduce((s, r) => s + r.rainMm, 0)),
         windMaxKmh: Math.max(...rows.map((r) => r.windKmh ?? 0)),
         parts,
@@ -852,20 +867,28 @@ const mod_openmeteo_forecast = (() => {
     return { location: RESORT.name, model: 'MeteoSwiss ICON-CH2', run: null, source: OM_SOURCE, days };
   }
 
-  async function fetchOpenMeteoForecast() {
+  async function fetchOm(elevation, hourly) {
     const url = new URL('https://api.open-meteo.com/v1/forecast');
     url.search = new URLSearchParams({
       latitude: LAT,
       longitude: LON,
-      elevation: ELEVATION,
+      elevation,
       models: OM_MODEL,
-      hourly: 'temperature_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,is_day',
+      hourly,
       forecast_days: 6,
       timezone: 'Europe/Zurich',
     });
     const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw new Error(`Open-Meteo forecast: HTTP ${res.status}`);
-    const forecast = buildForecast(await res.json());
+    return res.json();
+  }
+
+  async function fetchOpenMeteoForecast() {
+    const [valley, mountain] = await Promise.all([
+      fetchOm(ELEVATION, 'temperature_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,is_day'),
+      fetchOm(MOUNTAIN_ELEVATION, 'temperature_2m').catch(() => null), // the mountain temperature is optional
+    ]);
+    const forecast = buildForecast(valley, new Date(), mountain);
     if (!forecast.days.length) throw new Error('Open-Meteo forecast: no data');
     return forecast;
   }
